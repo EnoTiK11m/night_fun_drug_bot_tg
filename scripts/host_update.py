@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -154,10 +155,29 @@ def report_failure(commit: str, stage: str, rollback: str, reason: str = "") -> 
     )
     PENDING.parent.mkdir(parents=True, exist_ok=True)
     PENDING.write_text(body, encoding="utf-8")
+    submit_pending_report()
+
+
+def submit_pending_report() -> None:
+    """Reuse even closed reports: acknowledging an incident must stop its spam."""
     try:
+        body = PENDING.read_text(encoding="utf-8")
+        commit_match = re.search(r"Automatic deployment of `([^`]+)`", body)
+        stage_match = re.search(r"Stage: `([^`]+)`", body)
+        if not commit_match or not stage_match:
+            raise ValueError("Invalid pending report")
+        title = f"Auto-update failed: {commit_match[1][:12]} ({stage_match[1]})"
+        matches = json.loads(run(
+            "gh", "issue", "list", "-R", REPOSITORY, "--state", "all",
+            "--search", f'"{title}" in:title', "--limit", "100", "--json", "number,title",
+            timeout=60,
+        ))
+        if any(item["title"] == title for item in matches):
+            PENDING.unlink(missing_ok=True)
+            return
         run(
             "gh", "issue", "create", "-R", REPOSITORY,
-            "--title", f"Auto-update failed: {commit[:12]} ({stage})",
+            "--title", title,
             "--body-file", str(PENDING), timeout=60,
         )
     except Exception:
@@ -168,12 +188,7 @@ def report_failure(commit: str, stage: str, rollback: str, reason: str = "") -> 
 
 def deploy() -> None:
     if PENDING.exists():
-        try:
-            run("gh", "issue", "create", "-R", REPOSITORY,
-                "--title", "Previous auto-update failure", "--body-file", str(PENDING), timeout=60)
-            PENDING.unlink()
-        except Exception:
-            pass
+        submit_pending_report()
     old_bot = container_image("bot")
     old_backup = container_image("backup")
     old_commit = ""

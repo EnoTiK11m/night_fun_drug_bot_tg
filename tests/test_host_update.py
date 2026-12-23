@@ -8,6 +8,30 @@ from scripts import host_update
 
 
 class HostUpdateTests(unittest.TestCase):
+    def test_duplicate_reports_reuse_existing_closed_issue(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pending = Path(directory) / "pending.txt"
+            with (
+                patch.object(host_update, "PENDING", pending),
+                patch.object(host_update, "run", return_value='[{"number": 15, "title": "Auto-update failed: unknown (clone)"}]') as command,
+            ):
+                host_update.report_failure("unknown", "clone", "old containers remained running", "dns")
+                host_update.report_failure("unknown", "clone", "old containers remained running", "timeout")
+            self.assertEqual(command.call_count, 2)
+            self.assertTrue(all("list" in call.args for call in command.call_args_list))
+            self.assertFalse(pending.exists())
+
+    def test_failed_issue_lookup_keeps_pending_report_without_creating_duplicate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pending = Path(directory) / "pending.txt"
+            with (
+                patch.object(host_update, "PENDING", pending),
+                patch.object(host_update, "run", side_effect=RuntimeError("offline")) as command,
+            ):
+                host_update.report_failure("unknown", "clone", "old containers remained running")
+            self.assertTrue(pending.exists())
+            command.assert_called_once()
+
     def test_clone_failure_preserves_state_and_containers(self):
         for error, attempts, reason in (
             (subprocess.CompletedProcess([], 128, "", "Authentication failed SECRET"), 1, "authentication"),
