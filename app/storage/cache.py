@@ -206,15 +206,17 @@ async def get_subscription_cache(runtime, user_id, query):
                    width, height
             FROM subscription_cache
             WHERE user_id = ? AND query = ?
+              AND datetime(cached_at) >= datetime('now', '-' || ? || ' minutes')
             ORDER BY cached_at DESC, post_id DESC LIMIT ?
-        """, (user_id, query.strip(), min(250, runtime.SUBSCRIPTION_CACHE_MAX_PER_QUERY)))
+        """, (user_id, query.strip(), runtime.SUBSCRIPTION_CACHE_TTL_MINUTES, min(250, runtime.SUBSCRIPTION_CACHE_MAX_PER_QUERY)))
         posts = [runtime._subscription_post_from_row(row) for row in await cursor.fetchall()]
 
         cursor = await db.execute("""
             SELECT MIN(cached_at)
             FROM subscription_cache
             WHERE user_id = ? AND query = ?
-        """, (user_id, query.strip()))
+              AND datetime(cached_at) >= datetime('now', '-' || ? || ' minutes')
+        """, (user_id, query.strip(), runtime.SUBSCRIPTION_CACHE_TTL_MINUTES))
         row = await cursor.fetchone()
         return posts, row[0] if row and row[0] else None
 

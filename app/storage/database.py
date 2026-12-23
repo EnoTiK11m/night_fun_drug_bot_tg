@@ -701,6 +701,10 @@ async def get_subscription_digest_claim_keys(user_id: int, claim_token: str) -> 
     return await subscriptions_repository.get_subscription_digest_claim_keys(sys.modules[__name__], user_id, claim_token)
 
 
+async def prepare_digest_delivery(user_id, token, posts, settings):
+    return await subscriptions_repository.prepare_digest_delivery(sys.modules[__name__], user_id, token, posts, settings)
+
+
 async def finish_subscription_digest_claim(user_id: int, claim_token: str, delivered_keys, ambiguous_keys=(), ambiguous_backoff_seconds: int=1800) -> Tuple[int, int]:
     """Delete confirmed items, defer ambiguous items, and release the remainder."""
     return await subscriptions_repository.finish_subscription_digest_claim(sys.modules[__name__], user_id, claim_token, delivered_keys, ambiguous_keys, ambiguous_backoff_seconds)

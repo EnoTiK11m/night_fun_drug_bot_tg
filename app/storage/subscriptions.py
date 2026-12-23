@@ -197,7 +197,7 @@ async def remove_subscription(runtime, user_id, query):
             )
             for table in ("subscription_posts", "subscription_cache", "subscription_delivery_history"):
                 await db.execute(f"DELETE FROM {table} WHERE user_id = ? AND query = ?", (user_id, normalized_query))
-            await db.execute("DELETE FROM query_progress WHERE kind='subscription' AND user_id=? AND query=?", (user_id, normalized_query))
+            await db.execute("DELETE FROM query_progress WHERE kind IN ('subscription','catchup') AND user_id=? AND query=?", (user_id, normalized_query))
             cursor = await db.execute(
                 "DELETE FROM subscriptions WHERE user_id = ? AND query = ?",
                 (user_id, normalized_query)
@@ -827,6 +827,11 @@ async def claim_subscription_digest(runtime, user_id, limit, lease_minutes):
               ON s.user_id = q.user_id AND s.query = q.query
             WHERE q.user_id = ?
               AND s.is_active = 1
+              AND NOT EXISTS (
+                  SELECT 1 FROM subscription_digest_queue other
+                  WHERE other.user_id=q.user_id AND other.post_id=q.post_id AND other.query<>q.query
+                    AND (datetime(other.claim_until)>datetime('now') OR datetime(other.retry_after)>datetime('now'))
+              )
               AND (q.retry_after IS NULL OR datetime(q.retry_after) <= datetime('now'))
               AND (
                   q.claim_token IS NULL
@@ -981,6 +986,46 @@ async def get_subscription_digest_claim_keys(runtime, user_id, claim_token):
         return {(str(query), int(post_id)) for query, post_id in rows}
 
 
+async def prepare_digest_delivery(runtime, user_id, token, posts, settings):
+    """Discard blocked and redundant rows only under our lease, without counting views."""
+    from app.services.media_preferences import normalize_feature_settings, post_matches_preferences
+
+    blocked = {t.lower().lstrip("-") for t in await runtime.get_user_blacklist(user_id)}
+    accepted = []
+    async with runtime.connect_db() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        rows = await (await db.execute("""
+            SELECT q.query, q.post_id, s.settings_json, h.post_id
+            FROM subscription_digest_queue q JOIN subscriptions s
+              ON s.user_id=q.user_id AND s.query=q.query
+            LEFT JOIN subscription_user_delivery_history h
+              ON h.user_id=q.user_id AND h.post_id=q.post_id
+            WHERE q.user_id=? AND q.claim_token=? AND s.is_active=1
+              AND datetime(q.claim_until)>datetime('now')
+        """, (user_id, token))).fetchall()
+        owned = {(q, pid): (raw, seen) for q, pid, raw, seen in rows}
+        used = set()
+        for post in posts:
+            query, pid = post["digest_item_key"]
+            if (query, pid) not in owned:
+                continue
+            raw, seen = owned[query, pid]
+            options = runtime._json_object(raw or "{}")
+            extra = {t.lower().lstrip("-") for t in str(options.get("extra_blacklist", "")).split()}
+            tags = set(str(post.get("tags", "")).lower().split())
+            preferences = normalize_feature_settings({**settings, **options})
+            if (seen is not None or pid in used or (blocked | extra) & tags
+                    or not post_matches_preferences(post, preferences)):
+                await db.execute("""DELETE FROM subscription_digest_queue
+                    WHERE user_id=? AND query=? AND post_id=? AND claim_token=?""",
+                    (user_id, query, pid, token))
+                continue
+            accepted.append(post)
+            used.add(pid)
+        await db.commit()
+    return accepted
+
+
 async def finish_subscription_digest_claim(runtime, user_id, claim_token, delivered_keys, ambiguous_keys, ambiguous_backoff_seconds):
     """Delete confirmed items, defer ambiguous items, and release the remainder."""
     normalized_keys = []
@@ -1007,7 +1052,15 @@ async def finish_subscription_digest_claim(runtime, user_id, claim_token, delive
                     WHERE user_id = ? AND query = ? AND post_id = ?
                       AND claim_token = ?
                 """, (user_id, query, post_id, claim_token))
-                delivered += max(0, cursor.rowcount)
+                if cursor.rowcount:
+                    delivered += 1
+                    await runtime.users_repository.record_subscription_view(runtime, db, user_id, post_id)
+                    await db.execute("DELETE FROM delivery_failures WHERE user_id=? AND post_id=?",
+                                     (user_id, post_id))
+                    await db.execute("""INSERT OR IGNORE INTO subscription_delivery_history
+                        (user_id,query,post_id) SELECT ?,?,? WHERE EXISTS
+                        (SELECT 1 FROM subscriptions WHERE user_id=? AND query=?)""",
+                        (user_id,query,post_id,user_id,query))
             for query, post_id in normalized_ambiguous_keys:
                 await db.execute("""
                     UPDATE subscription_digest_queue

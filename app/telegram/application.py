@@ -257,6 +257,7 @@ from app.storage.database import (
     enqueue_subscription_digest,
     count_subscription_digest,
     claim_subscription_digest,
+    prepare_digest_delivery,
     finish_subscription_digest_claim,
     release_subscription_digest_claim,
     renew_subscription_digest_claim,
@@ -1757,9 +1758,16 @@ async def send_image(
             keyboard = None
 
         trace_event("search.delivery.start", post_id=post_id)
-        delivered = await send_post_media(
-            message, result, caption, keyboard, settings=settings
-        )
+        try:
+            delivered = await send_post_media(
+                message, result, caption, keyboard, settings=settings
+            )
+        except NetworkError as exc:
+            if post_id:
+                await search_service.hold(user_id, tags, result, ambiguous=not isinstance(exc, BadRequest))
+            raise
+        if not delivered and post_id:
+            await search_service.hold(user_id, tags, result)
         trace_event("search.delivery.success" if delivered else "search.delivery.failed", post_id=post_id)
         trace_outcome("success" if delivered else "telegram_error", post_id=post_id)
         if delivered and post_id:
@@ -2897,6 +2905,7 @@ class DigestDeliveryResult:
     delivered_ids: list[DigestItemKey] = field(default_factory=list)
     failed_ids: list[DigestItemKey] = field(default_factory=list)
     ambiguous_ids: list[DigestItemKey] = field(default_factory=list)
+    filtered_count: int = 0
 
     def add(self, bucket: str, keys) -> None:
         target = getattr(self, bucket)
@@ -3057,6 +3066,12 @@ async def send_digest_posts(
         result.add("failed_ids", [digest_item_key(post) for post in posts[:10]])
         return result
     settings = normalize_feature_settings(await get_user_settings(user_id))
+    if lease is not None and any('digest_item_key' in post for post in posts):
+        original_count = len(posts)
+        posts = await prepare_digest_delivery(user_id, lease.claim_token, posts, settings)
+        result.filtered_count = original_count - len(posts)
+        if not posts:
+            return result
     album_posts, standalone_posts = partition_digest_posts(posts, settings)
     sequential_posts = list(standalone_posts)
     in_flight: list[DigestItemKey] = []
@@ -3191,6 +3206,12 @@ async def send_digest_to_chat(
         result.add("failed_ids", [digest_item_key(post) for post in posts[:10]])
         return result
     settings = normalize_feature_settings(await get_user_settings(user_id))
+    if lease is not None and any('digest_item_key' in post for post in posts):
+        original_count = len(posts)
+        posts = await prepare_digest_delivery(user_id, lease.claim_token, posts, settings)
+        result.filtered_count = original_count - len(posts)
+        if not posts:
+            return result
     album_posts, standalone_posts = partition_digest_posts(posts, settings)
     sequential_posts = list(standalone_posts)
     in_flight: list[DigestItemKey] = []
@@ -3993,6 +4014,9 @@ async def retry_failed_command(update: Update, context: ContextTypes.DEFAULT_TYP
                 recipient_id = failure["user_id"]
                 if not is_recipient_allowed(recipient_id, recipient_id, "private"):
                     return False
+                blocked = {tag.lower().lstrip("-") for tag in await get_user_blacklist(recipient_id)}
+                if blocked.intersection(str(failure["post"].get("tags", "")).lower().split()):
+                    return False
                 return await renew_delivery_failure_claim_for_post(
                     recipient_id,
                     failure["post_id"],
@@ -4027,6 +4051,8 @@ async def retry_failed_command(update: Update, context: ContextTypes.DEFAULT_TYP
                 await database_module.mark_delivery_failure_permanent(recipient_id, failure['post_id'], claim_token, str(exc))
                 logger.warning('Permanent failed delivery user=%s post=%s type=%s', recipient_id, failure['post_id'], type(exc).__name__)
             except (NetworkError, RetryAfter) as exc:
+                if isinstance(exc, NetworkError):
+                    await search_service.hold(recipient_id, None, failure["post"], ambiguous=True)
                 trace_error(exc, stage="retry", event="retry.delivery.failed")
                 revoke_unsent_keyboard_callbacks(keyboard)
                 logger.warning('Retryable failed delivery user=%s post=%s type=%s', recipient_id, failure['post_id'], type(exc).__name__)
@@ -4597,13 +4623,7 @@ async def post_init(application):
         )
     if docker_runtime():
         directory = Path(DB_PATH).parent
-        search_path = directory / "search-state.json"
-        recovery.restore_search(search_path, api.user_search_states)
-        stop = asyncio.Event()
-        application.bot_data["search_stop"] = stop
-        application.bot_data["search_checkpoint"] = asyncio.create_task(
-            recovery.checkpoint_search(search_path, api.user_search_states, stop)
-        )
+        # ProgressiveSearch persists its cursor directly in SQLite.
         zip_export_manager.restore_pending(directory / "pending-zip.json", is_recipient_allowed)
     await zip_export_manager.start()
 
@@ -4640,9 +4660,6 @@ async def post_shutdown(application):
     await rule34_limiter.stop()
     await search_admission.stop()
     await user_operation_gate.shutdown()
-    if docker_runtime() and "search_stop" in application.bot_data:
-        application.bot_data.pop("search_stop").set()
-        await application.bot_data.pop("search_checkpoint")
     if zip_export_manager is not None:
         await zip_export_manager.stop()
         zip_export_manager = None

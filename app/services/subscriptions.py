@@ -120,7 +120,11 @@ async def _process_one_subscription(runtime, app, subscription):
             user_id,
             query,
         )
-        await runtime.release_subscription_claim(user_id, query, processing_token)
+        deferred = await runtime.defer_subscription_after_transient_failure(
+            user_id, query, processing_token, backoff_seconds=900
+        )
+        if not deferred:
+            await runtime.release_subscription_claim(user_id, query, processing_token)
         return False
 
     lease = _SubscriptionClaimLease(runtime, user_id, query, processing_token)
@@ -162,9 +166,8 @@ async def _process_claimed_subscription(runtime, app, subscription, processing_t
                 await lease.stop()
                 updated = await _update_after_delivery(runtime, user_id, query, processing_token)
                 claim_completed = bool(updated)
-                if updated and post_id:
+                if updated and queued and post_id:
                     await runtime.search_service.delivered(user_id, query, result, subscription=True, user_delivery=False)
-                    await runtime.mark_post_sent(user_id, int(post_id))
                 runtime.runtime_metrics.increment("subscription_digest_queued", int(queued))
                 return bool(updated)
             if not await runtime.is_subscription_claim_active(
@@ -236,6 +239,11 @@ async def _process_claimed_subscription(runtime, app, subscription, processing_t
             else:
                 runtime.runtime_metrics.increment("subscription_failed")
                 runtime.revoke_unsent_keyboard_callbacks(keyboard)
+                await lease.stop()
+                claim_completed = await runtime.defer_subscription_after_transient_failure(
+                    user_id, query, processing_token, backoff_seconds=60
+                )
+                await runtime.search_service.hold(user_id, query, result, subscription=True)
                 await runtime.save_delivery_failure(user_id, result, caption)
             return bool(delivered)
 
@@ -284,6 +292,10 @@ async def _process_claimed_subscription(runtime, app, subscription, processing_t
             runtime.trace_outcome("stale")
             return False
         if delivery_started:
+            if result:
+                await runtime._cancellation_safe_db_call(
+                    runtime.search_service.hold(user_id, query, result, ambiguous=True, subscription=True)
+                )
             claim_completed = await runtime._cancellation_safe_db_call(
                 runtime.defer_subscription_after_transient_failure(
                     user_id, query, processing_token, backoff_seconds=1800
@@ -297,6 +309,8 @@ async def _process_claimed_subscription(runtime, app, subscription, processing_t
         claim_completed = await runtime.defer_subscription_after_transient_failure(
             user_id, query, processing_token, backoff_seconds=1800
         )
+        if result and delivery_started:
+            await runtime.search_service.hold(user_id, query, result, ambiguous=True, subscription=True)
         runtime.logger.warning(
             "Ambiguous subscription timeout deferred user=%s query=%r",
             user_id,
@@ -309,6 +323,7 @@ async def _process_claimed_subscription(runtime, app, subscription, processing_t
         runtime.trace_error(exc, stage="subscription.delivery", event="subscription.error")
         if isinstance(exc, runtime.BadRequest):
             if result:
+                await runtime.search_service.hold(user_id, query, result, subscription=True)
                 await runtime.save_delivery_failure(
                     user_id, result, caption, error=f"BadRequest: {exc}"
                 )
@@ -319,6 +334,8 @@ async def _process_claimed_subscription(runtime, app, subscription, processing_t
         claim_completed = await runtime.defer_subscription_after_transient_failure(
             user_id, query, processing_token, backoff_seconds=1800
         )
+        if result and delivery_started:
+            await runtime.search_service.hold(user_id, query, result, ambiguous=True, subscription=True)
         runtime.logger.warning(
             "Ambiguous subscription network error deferred user=%s query=%r: %s",
             user_id,
@@ -382,6 +399,7 @@ async def get_subscription_cached_image(runtime, user_id, query, blacklist, excl
     except runtime.APITemporaryError as trace_exc:
         runtime.trace_outcome("api_error")
         runtime.trace_error(trace_exc, stage="rule34")
+        # The repository applies the TTL per row, including mixed-age pages.
         cached, _ = await runtime.get_subscription_cache(user_id, query)
         seen = await runtime.search_service._seen(user_id, query, cached, True)
         blocked = {str(tag).lower().lstrip('-') for tag in blacklist}

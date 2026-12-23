@@ -63,7 +63,10 @@ async def claim_delivery_failures(runtime, limit, lease_minutes):
         try:
             cursor = await db.execute("""
                 SELECT failure_id FROM delivery_failures
-                WHERE is_permanent = 0 AND (claim_token IS NULL OR claim_until IS NULL
+                WHERE is_permanent = 0
+                  AND NOT EXISTS (SELECT 1 FROM delivery_hold h WHERE h.user_id=delivery_failures.user_id
+                      AND h.post_id=delivery_failures.post_id AND h.retry_at>CURRENT_TIMESTAMP)
+                  AND (claim_token IS NULL OR claim_until IS NULL
                    OR datetime(claim_until) <= datetime('now'))
                 ORDER BY updated_at, failure_id
                 LIMIT ?
@@ -141,6 +144,8 @@ async def delete_delivery_failure_for_post(runtime, user_id, post_id, claim_toke
               AND claim_until IS NOT NULL
               AND datetime(claim_until) > datetime('now')
         """, (user_id, post_id, claim_token))
+        if cursor.rowcount == 1:
+            await runtime.users_repository.record_subscription_view(runtime, db, user_id, post_id)
         await db.commit()
         return cursor.rowcount == 1
 

@@ -70,7 +70,7 @@ class ProgressiveSearch:
     async def _save(self, kind, user, query, state):
         async with database.connect_db() as db:
             # A deleted subscription must never resurrect progress.
-            if kind == 'subscription':
+            if kind in ('subscription', 'catchup'):
                 exists = await (await db.execute('SELECT 1 FROM subscriptions WHERE user_id=? AND query=?', (user, query))).fetchone()
                 if not exists:
                     return
@@ -93,6 +93,10 @@ class ProgressiveSearch:
     async def _seen(self, user, query, posts, subscription):
         ids = [int(p['id']) for p in posts]
         async with database.connect_db() as db:
+            held = await db.execute("""SELECT post_id FROM delivery_hold
+                WHERE user_id=? AND retry_at>CURRENT_TIMESTAMP
+                AND post_id IN (SELECT value FROM json_each(?))""", (user, json.dumps(ids)))
+            held_ids = {row[0] for row in await held.fetchall()}
             if subscription:
                 cursor = await db.execute('''SELECT post_id FROM subscription_delivery_history
                     WHERE user_id=? AND query=? AND post_id IN (SELECT value FROM json_each(?))''', (user, query, json.dumps(ids)))
@@ -102,11 +106,27 @@ class ProgressiveSearch:
                 global_seen = {row[0] for row in await cursor.fetchall()}
                 trace_event('subscription.dedup.filtered', level='normal',
                     subscription_query_dedup=len(local), subscription_global_dedup=len(global_seen - local))
-                return local | global_seen
+                pending = await db.execute("""SELECT post_id FROM subscription_digest_queue
+                    WHERE user_id=? AND post_id IN (SELECT value FROM json_each(?))""",
+                    (user, json.dumps(ids)))
+                return local | global_seen | held_ids | {r[0] for r in await pending.fetchall()}
             else:
                 cursor = await db.execute('''SELECT post_id FROM sent_posts
                     WHERE user_id=? AND post_id IN (SELECT value FROM json_each(?))''', (user, json.dumps(ids)))
-            return {row[0] for row in await cursor.fetchall()}
+            return held_ids | {row[0] for row in await cursor.fetchall()}
+
+    async def hold(self, user, query, post, *, ambiguous=False, subscription=False):
+        """Do not acknowledge unconfirmed media. Re-fetch its page on the next pass."""
+        kind = "subscription" if subscription else "search"
+        async with database.connect_db() as db:
+            await db.execute("DELETE FROM delivery_hold WHERE retry_at<=CURRENT_TIMESTAMP")
+            await db.execute("""INSERT INTO delivery_hold(user_id,post_id,retry_at)
+                VALUES(?,?,datetime('now',?)) ON CONFLICT(user_id,post_id) DO UPDATE
+                SET retry_at=max(retry_at,excluded.retry_at)""",
+                (user, int(post["id"]), "+24 hours" if ambiguous else "+5 minutes"))
+            await db.execute("""UPDATE query_progress SET page_json='[]'
+                WHERE kind=? AND user_id=? AND query=?""", (kind, user, query))
+            await db.commit()
 
     @traced_flow(lambda b: 'subscription' if b.get('subscription') else 'search', user_arg='user', query_arg='query')
     async def select(self, user, query, blacklist, settings, *, subscription=False, excluded=None):
@@ -116,12 +136,12 @@ class ProgressiveSearch:
         blocked = {str(t).lower().lstrip('-') for t in blacklist}
         signature = hashlib.sha256(json.dumps([sorted(blocked), filters], sort_keys=True).encode()).hexdigest()
         async with database.connect_db() as db:
-            row = await (await db.execute('SELECT signature,pid,high_water,page_json,used_json FROM query_progress WHERE kind=? AND user_id=? AND query=?', (kind, user, query))).fetchone()
+            row = await (await db.execute("SELECT signature,pid,high_water,page_json,used_json,updated_at < datetime('now','-1 hour') FROM query_progress WHERE kind=? AND user_id=? AND query=?", (kind, user, query))).fetchone()
         state = {'signature': signature, 'pid': 0, 'high_water': 0, 'page': [], 'used': []}
         if row:
             state['high_water'] = row[2]
             if row[0] == signature:
-                state.update(pid=row[1], page=json.loads(row[3]), used=json.loads(row[4]))
+                state.update(pid=row[1], page=[] if row[5] else json.loads(row[3]), used=json.loads(row[4]))
             else:
                 trace_event('progress.reset', level='normal', reason='filter_signature_changed', from_pid=row[1], to_pid=0)
         trace_event('progress.load', level='normal', kind=kind, found=bool(row), pid=state['pid'], high_water=state['high_water'], page_size=len(state['page']), used_count=len(state['used']), signature=signature)
@@ -239,18 +259,43 @@ class ProgressiveSearch:
         if subscription:
             trace_event('subscription.fresh.start', level='normal', pid=0, watermark_before=state['high_water'])
             fresh = await fetch(0)
-            new_posts = [p for p in fresh if p['id'] > state['high_water']]
-            trace_event('subscription.fresh.result', level='normal', pid=0, watermark_before=state['high_water'], highest_received_id=max((p['id'] for p in fresh), default=0), new_ids_count=len(new_posts), received=len(fresh))
-            if state['high_water']:
-                new = await eligible(new_posts, stage='fresh', pid=0)
-                if new:
-                    # Lowest new ID first: no new candidate is skipped by advancing the watermark.
-                    result = min(new, key=lambda p: p['id'])
+            trace_event('subscription.fresh.result', level='normal', pid=0, watermark_before=state['high_water'], highest_received_id=max((p['id'] for p in fresh), default=0), new_ids_count=sum(p['id'] > state['high_water'] for p in fresh), received=len(fresh))
+            if state['high_water'] and any(p['id'] > state['high_water'] for p in fresh):
+                # Scan a burst back to the last acknowledged ID before advancing.
+                # Keep a separate bounded cursor so archive progress stays intact.
+                floor = state['high_water']
+                async with database.connect_db() as db:
+                    scan = await (await db.execute("""SELECT pid,page_json FROM query_progress
+                        WHERE kind='catchup' AND user_id=? AND query=? AND signature=? AND high_water=?""",
+                        (user, query, signature, floor))).fetchone()
+                pid = 0
+                page = fresh
+                best = json.loads(scan[1]) if scan else []
+                while True:
+                    new = await eligible(best + [p for p in page if p['id'] > floor], stage='fresh', pid=pid)
+                    best = [min(new, key=lambda p: p['id'])] if new else []
+                    if len(page) < PAGE_SIZE or any(p['id'] <= floor for p in page):
+                        break
+                    pid = max(pid + 1, scan[0] if scan else 1)
+                    if calls >= budget and budget > 1:
+                        await self._save('catchup', user, query, dict(state, pid=pid, page=best, used=[]))
+                        await self._save(kind, user, query, state)
+                        raise SearchBudgetExceeded('Subscription catch-up will resume')
+                    if budget == 1:
+                        break
+                    page = await fetch(pid)
+                if scan:
+                    async with database.connect_db() as db:
+                        await db.execute("DELETE FROM query_progress WHERE kind='catchup' AND user_id=? AND query=?",
+                                         (user, query))
+                        await db.commit()
+                if best:
+                    result = best[0]
                     await self._save(kind, user, query, state)
                     trace_event('subscription.decision', decision='fresh', matching_new_ids=len(new))
-                    selected(result, new, 'new', 0)
+                    selected(result, best, 'new', 0)
                     return result
-            else:
+            elif not state['high_water']:
                 state['high_water'] = max((p['id'] for p in fresh), default=0)
             if state['pid'] == 0 and not state['page']:
                 state['page'] = fresh
@@ -263,6 +308,8 @@ class ProgressiveSearch:
             if not state['page']:
                 state['page'] = await fetch(state['pid'])
             if not state['page']:
+                if not subscription:
+                    state.update(pid=0, used=[])
                 await self._save(kind, user, query, state)
                 outcome('empty')
                 trace_event('subscription.empty.real' if subscription else 'search.exhausted', reason='archive_exhausted', pid=state['pid'])
@@ -301,6 +348,7 @@ class ProgressiveSearch:
                 if post_id not in used:
                     used.append(post_id)
                 await diagnostic_query(db, "progress.update").execute('UPDATE query_progress SET used_json=?,high_water=? WHERE kind=? AND user_id=? AND query=?', (json.dumps(used[-PAGE_SIZE:]), max(row[1], post_id), kind, user, query))
+                # Local history records selection for this query. Global history is delivery-only.
                 if subscription:
                     inserted = await diagnostic_query(db, "history.insert.query").execute('INSERT OR IGNORE INTO subscription_delivery_history(user_id,query,post_id) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM subscriptions WHERE user_id=? AND query=?)', (user, query, post_id, user, query))
             await db.commit()

@@ -2,7 +2,6 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
-import time
 import unittest
 from unittest.mock import patch
 
@@ -26,15 +25,11 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaises(sqlite3.DatabaseError):
             recovery.check_database(db)
 
-    def test_restore_only_recent_search(self):
-        state = dict(tags="test", blacklist={"tag"}, used_posts={42}, current_pid=3, last_used=time.monotonic())
-        path = self.root / "search"
-        recovery.save(path, recovery.search_snapshot({1: state, 2: dict(state, last_used=time.monotonic()-1900)}))
-        restored = {}
-        recovery.restore_search(path, restored)
-        self.assertEqual(list(restored), [1])
-        self.assertEqual(restored[1]["used_posts"], {42})
-        self.assertEqual(restored[1]["blacklist"], {"tag"})
+    def test_malformed_zip_checkpoint_does_not_break_startup(self):
+        path = self.root / "queue"
+        path.write_text("{", encoding="utf-8")
+        with self.assertLogs(recovery.logger, level="WARNING"):
+            self.assertEqual(recovery.load(path), [])
 
     def test_late_restart_fails_health(self):
         with patch.object(host, "compose", return_value="id"), patch.object(host.time, "sleep"), \

@@ -622,7 +622,7 @@ async def button_handler(runtime, update, context):
                         user_id, claim_token, delivery.delivered_ids
                     )
                 claim_open = False
-                total = len(posts)
+                total = len(posts) - delivery.filtered_count
                 delivered_count = len(delivery.delivered_ids)
                 runtime.logger.info(
                     "Manual digest result user=%s delivered=%s failed=%s ambiguous=%s",
@@ -631,7 +631,9 @@ async def button_handler(runtime, update, context):
                     len(delivery.failed_ids),
                     len(delivery.ambiguous_ids),
                 )
-                if delivered_count < total:
+                if not total:
+                    await query.message.reply_text("📨 После проверки фильтров и повторов дайджест пуст.")
+                elif delivered_count < total:
                     await query.message.reply_text(
                         f"⚠️ Доставлено {delivered_count} из {total} постов. "
                         "Остальные будут повторены позже."

@@ -1,5 +1,4 @@
 """Docker process recovery. No tokens, executable objects or media in snapshots."""
-import asyncio
 import json
 import logging
 import os
@@ -7,7 +6,6 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import threading
-import time
 
 logger = logging.getLogger(__name__)
 
@@ -65,33 +63,3 @@ def load(path):
     except (OSError, ValueError):
         logger.warning("Ignoring unreadable runtime state")
     return []
-
-
-def search_snapshot(states):
-    now, wall = time.monotonic(), time.time()
-    return [
-        [uid, wall - (now - state["last_used"]), state["tags"], list(state["blacklist"]),
-         state["current_pid"], list(state["used_posts"])]
-        for uid, state in states.items() if now - state["last_used"] < 1800
-    ]
-
-
-def restore_search(path, states):
-    for record in load(path)[:2000]:
-        try:
-            uid, saved, tags, blacklist, pid, posts = record
-            age = time.time() - saved
-            if isinstance(uid, int) and isinstance(tags, str) and isinstance(pid, int) and 0 <= age < 1800:
-                states[uid] = dict(last_used=time.monotonic() - age, tags=tags, blacklist=set(blacklist),
-                                   current_pid=pid, used_posts=set(posts))
-        except (TypeError, ValueError):
-            continue
-
-
-async def checkpoint_search(path, states, stop):
-    while not stop.is_set():
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=30)
-        except asyncio.TimeoutError:
-            pass
-        await asyncio.to_thread(save, path, search_snapshot(states))

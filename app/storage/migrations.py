@@ -283,6 +283,10 @@ async def apply_versioned_migrations(runtime, db):
 
 async def init_db(runtime):
     async with runtime.connect_db() as db:
+        await db.execute("""CREATE TABLE IF NOT EXISTS delivery_hold (
+            user_id INTEGER NOT NULL, post_id INTEGER NOT NULL, retry_at TEXT NOT NULL,
+            PRIMARY KEY(user_id,post_id))""")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_delivery_hold_expiry ON delivery_hold(retry_at)")
         await db.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 user_id INTEGER PRIMARY KEY,

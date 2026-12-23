@@ -47,6 +47,6 @@ the failed SHA in `.failed-candidate`. A different SHA can deploy normally.
 Remove this file to retry the same revision after fixing the cause.
 Only older unused candidate tags tracked in deployment state are retired.
 
-Docker retains search cursors and waiting ZIP exports under /app/data for up
-to 30 minutes. Active transfers are not replayed to avoid duplicate deliveries.
-Search snapshots contain private queries. Protect the data directory like the DB.
+Search progress lives in SQLite (query_progress). Docker retains pending ZIP
+exports under /app/data for up to 30 minutes. Active transfers are not replayed.
+Protect the entire data directory like the database.

@@ -166,27 +166,45 @@ async def get_sent_post_ids(runtime, user_id):
 @db_operation("subscription.sent_history")
 async def mark_post_sent(runtime, user_id, post_id):
     async with runtime.connect_db() as db:
-        cursor = await db.execute("""
-            INSERT OR IGNORE INTO sent_posts (user_id, post_id)
-            VALUES (?, ?)
-        """, (user_id, post_id))
-        if cursor.rowcount:
-            await db.execute("""
-                INSERT INTO bot_events (user_id, event_type, post_id)
-                VALUES (?, 'viewed', ?)
-            """, (user_id, post_id))
-        await db.execute("""
-            DELETE FROM sent_posts
-            WHERE user_id = ?
-              AND post_id NOT IN (
-                SELECT post_id
-                FROM sent_posts
-                WHERE user_id = ?
-                ORDER BY sent_at DESC, rowid DESC
-                LIMIT ?
-              )
-        """, (user_id, user_id, runtime.SENT_POSTS_RETENTION_PER_USER))
+        await record_view(runtime, db, user_id, post_id)
         await db.commit()
+
+
+async def record_subscription_view(runtime, db, user_id, post_id):
+    """Acknowledge a confirmed retry or digest in the same transaction as its lease."""
+    await record_view(runtime, db, user_id, post_id)
+    await db.execute("DELETE FROM delivery_hold WHERE user_id=? AND post_id=?", (user_id, post_id))
+    await db.execute("""INSERT OR IGNORE INTO subscription_user_delivery_history
+        (user_id, post_id) VALUES (?, ?)""", (user_id, post_id))
+    await db.execute("""DELETE FROM subscription_user_delivery_history WHERE user_id=?
+        AND post_id IN (SELECT post_id FROM subscription_user_delivery_history WHERE user_id=?
+        ORDER BY sent_at DESC, rowid DESC LIMIT 1000 OFFSET ?)""",
+        (user_id, user_id, runtime.SUBSCRIPTION_USER_HISTORY_RETENTION_PER_USER))
+
+
+async def record_view(runtime, db, user_id, post_id):
+    """Use the caller's transaction for delivery and history."""
+    cursor = await db.execute("""
+        INSERT OR IGNORE INTO sent_posts (user_id, post_id)
+        VALUES (?, ?)
+    """, (user_id, post_id))
+    if cursor.rowcount:
+        await db.execute("""
+            INSERT INTO bot_events (user_id, event_type, post_id)
+            VALUES (?, 'viewed', ?)
+        """, (user_id, post_id))
+    await db.execute("""
+        DELETE FROM sent_posts
+        WHERE user_id = ?
+          AND post_id NOT IN (
+            SELECT post_id
+            FROM sent_posts
+            WHERE user_id = ?
+            ORDER BY sent_at DESC, rowid DESC
+            LIMIT ?
+          )
+    """, (user_id, user_id, runtime.SENT_POSTS_RETENTION_PER_USER))
+
 
 
 def _post_from_row(runtime, row):
