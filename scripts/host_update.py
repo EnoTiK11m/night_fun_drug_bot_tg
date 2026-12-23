@@ -22,6 +22,70 @@ STATE = PROJECT / "logs" / "deployed_commit.json"
 PENDING = PROJECT / "logs" / "pending_update_issue.txt"
 
 
+# Only fixed labels may leave this process. Git stderr can contain credentials.
+GIT_ERRORS = (
+    ("authentication", False, ("authentication failed", "could not read username", "permission denied (publickey)")),
+    ("access", False, ("repository not found", "error: 403", "error: 401")),
+    ("certificate", False, ("certificate problem", "certificate verification failed")),
+    ("storage", False, ("no space left", "disk quota exceeded", "permission denied")),
+    ("branch", False, ("remote branch main not found",)),
+    ("dns", True, ("could not resolve host", "could not resolve proxy", "temporary failure in name resolution")),
+    ("http2", True, ("http/2", "http2")),
+    ("server", True, ("error: 500", "error: 502", "error: 503", "error: 504")),
+    ("transport", True, ("connection reset", "failed to connect", "early eof", "timed out",
+                         "connection was closed", "unexpected disconnect", "gnutls recv error",
+                         "tls connection was non-properly terminated", "empty reply from server")),
+)
+
+
+class GitFailure(RuntimeError):
+    def __init__(self, operation: str, reason: str, retryable: bool):
+        super().__init__(f"git {operation} {reason}")
+        self.retryable = retryable
+
+
+def remote_git(operation: str, *args: str, root: Path | None = None) -> str:
+    """Bound retries within the original clone budget, including backoff."""
+    deadline = time.monotonic() + (180 if root else 30)
+    http1 = False
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+    for attempt, delay in enumerate((0, 3, 10), 1):
+        if delay:
+            time.sleep(delay)
+        command = ["git"]
+        if http1:
+            command.extend(["-c", "http.version=HTTP/1.1"])
+        command.extend([operation, *args])
+        if root:
+            target = root / f"source-{attempt}"
+            command.append(str(target))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise GitFailure(operation, "deadline exceeded", False)
+        try:
+            result = subprocess.run(
+                command, capture_output=True, env=env, text=True, errors="replace",
+                timeout=min(remaining, 90 if root else 10), check=False,
+            )
+        except subprocess.TimeoutExpired:
+            failure = GitFailure(operation, "timeout", True)
+        else:
+            if result.returncode == 0:
+                return str(target) if root else result.stdout.strip()
+            stderr = result.stderr.lower()
+            label, retry = next(
+                ((name, transient) for name, transient, patterns in GIT_ERRORS
+                 if any(pattern in stderr for pattern in patterns)),
+                ("unclassified", False),
+            )
+            http1 = http1 or label == "http2"
+            failure = GitFailure(operation, f"exited {result.returncode} ({label})", retry)
+        print(f"{failure}, attempt {attempt}/3", file=sys.stderr)
+        if not failure.retryable or attempt == 3 or deadline - time.monotonic() <= (3 if attempt == 1 else 10):
+            raise failure
+    raise AssertionError("unreachable")
+
+
 def run(*args: str, cwd: Path | None = None, timeout: int = 300) -> str:
     result = subprocess.run(
         args, cwd=cwd, text=True, capture_output=True, timeout=timeout,
@@ -121,11 +185,16 @@ def deploy() -> None:
     rollback_status = "old containers remained running"
     with tempfile.TemporaryDirectory(prefix="night-bot-update-") as temp:
         root = Path(temp)
-        source = root / "source"
         candidate_override = root / "candidate.yml"
         rollback_override = root / "rollback.yml"
         try:
-            run("git", "clone", "--depth", "1", "--branch", "main", SOURCE_URL, str(source), timeout=180)
+            if old_commit:
+                stage = "ls-remote"
+                remote = remote_git("ls-remote", "--exit-code", SOURCE_URL, "refs/heads/main")
+                if remote.split() == [old_commit, "refs/heads/main"] and healthy():
+                    return
+            stage = "clone"
+            source = Path(remote_git("clone", "--depth", "1", "--branch", "main", SOURCE_URL, root=root))
             commit = run("git", "rev-parse", "HEAD", cwd=source)
             if commit == old_commit and healthy():
                 return
