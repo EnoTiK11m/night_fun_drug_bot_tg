@@ -186,14 +186,64 @@ def submit_pending_report() -> None:
         PENDING.unlink(missing_ok=True)
 
 
-def deploy() -> None:
+def check_space() -> None:
+    docker_root = Path(run("docker", "info", "--format", "{{.DockerRootDir}}"))
+    if not docker_root.is_absolute():
+        raise RuntimeError("Docker data directory unavailable")
+    for directory in (PROJECT, docker_root):
+        if shutil.disk_usage(directory).free < 2 * 1024 ** 3:
+            raise RuntimeError("less than 2 GiB free before build")
+
+
+def retire_image(tag: str, protected: set[str]) -> None:
+    if not re.fullmatch(r"night-fun-drug-bot:candidate-[0-9a-f]{12}", tag):
+        return
+    try:
+        identity = run("docker", "image", "inspect", "--format", "{{.Id}}", tag)
+        if identity and identity not in protected and not run("docker", "ps", "-aq", "--filter", f"ancestor={identity}"):
+            run("docker", "image", "rm", tag, timeout=30)
+    except Exception:
+        print("Old candidate retained", file=sys.stderr)
+
+
+def monitor_candidate() -> None:
+    container = compose("ps", "-q", "bot")
+    if not container:
+        raise RuntimeError("bot missing after switch")
+    for _ in range(6):
+        time.sleep(30)
+        state = run("docker", "inspect", "-f", "{{.State.Running}} {{.RestartCount}}", container, timeout=10)
+        if state != "true 0":
+            raise RuntimeError("candidate stopped or restarted during probation")
+    compose("exec", "-T", "bot", "python", "-c",
+            "from pathlib import Path; assert Path('/tmp/night-bot-ready').exists()", timeout=10)
+    ok, reason = health_status()
+    if not ok:
+        raise RuntimeError(reason)
+
+
+def locked_deploy() -> None:
+    import fcntl
+
+    with (PROJECT / ".host-update.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        deploy(started=time.monotonic())
+
+
+def deploy(*, started: float | None = None) -> None:
     if PENDING.exists():
         submit_pending_report()
     old_bot = container_image("bot")
     old_backup = container_image("backup")
     old_commit = ""
+    previous = {}
     if STATE.exists():
-        old_commit = str(json.loads(STATE.read_text(encoding="utf-8")).get("commit", ""))
+        previous = json.loads(STATE.read_text(encoding="utf-8"))
+        old_commit = str(previous.get("commit", ""))
+    blocked = PROJECT / ".failed-candidate"
     commit = "unknown"
     stage = "clone"
     attempted_switch = False
@@ -206,6 +256,8 @@ def deploy() -> None:
             if old_commit:
                 stage = "ls-remote"
                 remote = remote_git("ls-remote", "--exit-code", SOURCE_URL, "refs/heads/main")
+                if blocked.is_file() and remote.split() == [blocked.read_text().strip(), "refs/heads/main"] and healthy():
+                    return
                 if remote.split() == [old_commit, "refs/heads/main"] and healthy():
                     return
             stage = "clone"
@@ -214,6 +266,11 @@ def deploy() -> None:
             if commit == old_commit and healthy():
                 return
             image = f"night-fun-drug-bot:candidate-{commit[:12]}"
+            if blocked.is_file() and blocked.read_text().strip() == commit and healthy():
+                print("Skipping previously rolled back candidate")
+                return
+            stage = "disk"
+            check_space()
             stage = "build"
             run("docker", "build", "-t", image, str(source), timeout=900)
             stage = "preflight"
@@ -225,15 +282,20 @@ def deploy() -> None:
             compose("exec", "-T", "backup", "python", "scripts/backup_sqlite.py",
                     "--output-dir", "/app/backups", "--verify-restore", "--keep", "7", timeout=180)
             image_override(candidate_override, image)
+            # The installed systemd unit has a 1200 s timeout. Reserve time for rollback.
+            if started is not None and time.monotonic() - started > 480:
+                raise RuntimeError("insufficient time left for safe switch and rollback")
             stage = "switch"
             attempted_switch = True
-            compose("up", "-d", "--no-build", "--force-recreate", "bot",
+            compose("up", "-d", "--no-build", "--force-recreate", "--timeout", "60", "bot",
                     override=candidate_override, timeout=180)
             stage = "health"
             time.sleep(30)
             candidate_ok, candidate_reason = health_status()
             if not candidate_ok:
                 raise RuntimeError(candidate_reason)
+            stage = "probation"
+            monitor_candidate()
             # The host timer must pick up future updater fixes as well.
             source_script = source / "scripts" / "host_update.py"
             target_script = PROJECT / "scripts" / "host_update.py"
@@ -242,7 +304,18 @@ def deploy() -> None:
                 shutil.copy2(source_script, replacement)
                 os.replace(replacement, target_script)
             STATE.parent.mkdir(parents=True, exist_ok=True)
-            STATE.write_text(json.dumps({"commit": commit, "image": image}) + "\n", encoding="utf-8")
+            snapshot = {"commit": commit, "image": image, "previous": previous.get("image", "")}
+            with tempfile.NamedTemporaryFile(dir=STATE.parent, mode="w", delete=False) as out:
+                json.dump(snapshot, out)
+                temporary = Path(out.name)
+            temporary.chmod(0o644)
+            os.replace(temporary, STATE)
+            attempted_switch = False
+            try:
+                blocked.unlink(missing_ok=True)
+                retire_image(str(previous.get("previous", "")), {old_bot, old_backup, container_image("bot")})
+            except Exception:
+                print("Skipping post-deployment cleanup", file=sys.stderr)
             print(f"Deployed {commit[:12]}")
         except Exception as exc:
             failure_reason = str(exc)[:160]
@@ -256,12 +329,14 @@ def deploy() -> None:
                         rollback_override.write_text(
                             content.replace(f'backup:\n    image: "{old_bot}"',
                                             f'backup:\n    image: "{old_backup}"'), encoding="utf-8")
-                    compose("up", "-d", "--no-build", "--force-recreate", "bot",
+                    compose("up", "-d", "--no-build", "--force-recreate", "--timeout", "60", "bot",
                             override=rollback_override, timeout=180)
                     time.sleep(10)
                     rollback_status = "previous images restarted" if healthy() else "rollback attempted; health check failed"
                 except Exception:
                     rollback_status = "rollback command failed; manual intervention required"
+                if stage_at_failure in ("health", "probation") and rollback_status == "previous images restarted":
+                    blocked.write_text(commit, encoding="ascii")
                 stage = stage_at_failure
             report_failure(commit, stage, rollback_status, failure_reason)
             raise
@@ -269,7 +344,7 @@ def deploy() -> None:
 
 if __name__ == "__main__":
     try:
-        deploy()
+        locked_deploy()
     except Exception as exc:
         print(f"Update failed: {type(exc).__name__}", file=sys.stderr)
         raise SystemExit(1) from None

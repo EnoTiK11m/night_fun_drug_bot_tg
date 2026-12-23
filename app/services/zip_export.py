@@ -123,6 +123,7 @@ class ZipExportJob:
     title_hint: str
     created_at: float
     status_message_id: int | None = None
+    saved_at: float = field(default_factory=time.time)
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     ready_event: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
@@ -230,7 +231,7 @@ class ZipExportManager:
     """
     Single-process in-memory ZIP export manager.
 
-    Jobs are not durable and are lost on process restart.
+    Docker checkpoints waiting jobs only. Active transfers are never replayed.
     """
 
     def __init__(
@@ -279,6 +280,7 @@ class ZipExportManager:
         self._jobs_by_id: dict[str, ZipExportJob] = {}
         self._job_id_by_user: dict[int, str] = {}
         self._pending_job_ids: deque[str] = deque()
+        self._checkpoint_path = None
         self._active_job_ids: set[str] = set()
         self._favorites_last_finished_at: dict[int, float] = {}
         self._closing = False
@@ -308,6 +310,42 @@ class ZipExportManager:
             limiter=self._rate_limiter,
         )
 
+    def restore_pending(self, path, allowed):
+        from app.infrastructure.recovery import load
+
+        self._checkpoint_path = path
+        for item in load(path)[:self._queue_capacity]:
+            try:
+                job_id, uid, chat, kind, collection, title, status, created = item
+                if (not isinstance(uid, int) or not isinstance(chat, int)
+                        or not isinstance(job_id, str) or len(job_id) != 32
+                        or not 0 <= time.time() - created < 1800
+                        or kind not in ("favorites", "collection")
+                        or uid in self._job_id_by_user or job_id in self._jobs_by_id
+                        or not allowed(uid, chat, "private" if chat == uid else "supergroup")):
+                    continue
+                job = ZipExportJob(job_id, uid, chat, kind, collection, title, self._monotonic(), status)
+                job.saved_at = created
+                job.ready_event.set()
+                self._jobs_by_id[job_id] = job
+                self._job_id_by_user[uid] = job_id
+                self._pending_job_ids.append(job_id)
+            except (TypeError, ValueError):
+                continue
+        self._save_pending()
+
+    def _save_pending(self):
+        if self._checkpoint_path is None:
+            return
+        from app.infrastructure.recovery import save
+
+        jobs = [self._jobs_by_id[key] for key in self._pending_job_ids]
+        save(self._checkpoint_path, [
+            [j.job_id, j.user_id, j.chat_id, j.source_kind, j.collection_id,
+             j.title_hint, j.status_message_id, j.saved_at]
+            for j in jobs if j.ready_event.is_set() and not j.cancel_event.is_set()
+        ])
+
     async def start(self) -> None:
         async with self._condition:
             if self._worker_tasks:
@@ -328,6 +366,7 @@ class ZipExportManager:
                 for job_id in self._pending_job_ids
                 if job_id in self._jobs_by_id
             ]
+            self._save_pending()
             self._pending_job_ids.clear()
             for job in pending_jobs:
                 job.cancel_event.set()
@@ -341,7 +380,7 @@ class ZipExportManager:
             self._condition.notify_all()
 
         for job in pending_jobs:
-            if job.status_message_id is not None:
+            if self._checkpoint_path is None and job.status_message_id is not None:
                 await self._safe_finish_status(
                     job,
                     ZipExportResult(
@@ -404,6 +443,7 @@ class ZipExportManager:
             handshake_pending = not job.ready_event.is_set()
             if is_pending:
                 self._pending_job_ids.remove(current_job_id)
+                self._save_pending()
                 self._cleanup_job_registry(job)
                 self._condition.notify_all()
                 pending_cancel = True
@@ -518,6 +558,8 @@ class ZipExportManager:
                     self._pending_job_ids.remove(job_id)
                 self._cleanup_job_registry(job)
             job.ready_event.set()
+            if can_queue:
+                self._save_pending()
             self._condition.notify_all()
 
         if not can_queue:
@@ -653,6 +695,7 @@ class ZipExportManager:
                         return None
                     continue
                 self._pending_job_ids.popleft()
+                self._save_pending()
                 if job.cancel_event.is_set():
                     self._cleanup_job_registry(job)
                     continue

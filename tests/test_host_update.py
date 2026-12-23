@@ -112,6 +112,7 @@ class HostUpdateTests(unittest.TestCase):
                 raise AssertionError(args)
 
             with (
+                patch.object(host_update, "check_space"),
                 patch.object(host_update, "PROJECT", root),
                 patch.object(host_update, "STATE", root / "state.json"),
                 patch.object(host_update, "PENDING", root / "issue.txt"),
@@ -149,6 +150,7 @@ class HostUpdateTests(unittest.TestCase):
                 raise AssertionError(args)
 
             with (
+                patch.object(host_update, "check_space"),
                 patch.object(host_update, "PROJECT", root),
                 patch.object(host_update, "STATE", root / "state.json"),
                 patch.object(host_update, "PENDING", root / "issue.txt"),

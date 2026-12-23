@@ -1,3 +1,6 @@
+from pathlib import Path
+from app.infrastructure import recovery
+from app.infrastructure.project_update import DEPLOYED_COMMIT_PATH
 from app.observability.health import runtime_health
 from app.observability.logging_filters import repeated_diagnostic_filter
 from app.observability.diagnostics import stage as diagnostic_stage, cache_version, subscription_snapshot, local_snapshot, format_snapshot
@@ -293,9 +296,16 @@ def admitted_search(handler):
     return wrapped
 
 
+def docker_runtime():
+    return Path("/.dockerenv").exists() and str(DB_PATH) == "/app/data/bot_data.db"
+
+
 class SearchApplication(Application):
     async def start(self):
         await super().start()
+        if docker_runtime():
+            self._watch_stop = recovery.watch_loop(asyncio.get_running_loop())
+            Path("/tmp/night-bot-ready").touch()
         if self.updater is not None and self.updater.running:
             diagnostic_stage('polling_ready')
             logger.info('Telegram polling ready')
@@ -304,6 +314,8 @@ class SearchApplication(Application):
         await rule34_limiter.stop()
         await search_admission.stop()
         await super().stop()
+        if hasattr(self, "_watch_stop"):
+            self._watch_stop.set()
 
 
 class RedactingFormatter(logging.Formatter):
@@ -4220,6 +4232,19 @@ def build_subscription_create_error(result) -> str:
 async def update_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await _reject_non_private_admin(update):
         return
+    if docker_runtime() or DEPLOYED_COMMIT_PATH.is_file():
+        try:
+            request = DEPLOYED_COMMIT_PATH.with_name("update-request")
+            with request.open("w", encoding="ascii") as stream:
+                stream.write("main")
+        except OSError:
+            await update.message.reply_text("Не удалось записать запрос. Сервер проверяет обновления каждые 15 минут.")
+            return
+        await update.message.reply_text(
+            "🐳 Запрос записан. Если запуск по запросу отключён, сработает таймер (каждые 15 минут). "
+            "Проверить результат — /version."
+        )
+        return
     if update_operation_lock.locked():
         trace_outcome('ignored', reason='update_already_running', user_impact='no_user_impact')
         await update.message.reply_text("⏳ Обновление уже выполняется.")
@@ -4556,6 +4581,8 @@ async def post_init(application):
 
     """Инициализация после запуска"""
     diagnostic_stage("database_initializing")
+    if docker_runtime():
+        await asyncio.to_thread(recovery.check_database, DB_PATH)
     await init_db()
     diagnostic_stage("database_initialized")
     await notify_update_marker(bot)
@@ -4568,6 +4595,16 @@ async def post_init(application):
             cancel_markup_factory=get_zip_export_cancel_keyboard,
             favorites_cooldown_seconds=FAVORITES_EXPORT_COOLDOWN_SECONDS,
         )
+    if docker_runtime():
+        directory = Path(DB_PATH).parent
+        search_path = directory / "search-state.json"
+        recovery.restore_search(search_path, api.user_search_states)
+        stop = asyncio.Event()
+        application.bot_data["search_stop"] = stop
+        application.bot_data["search_checkpoint"] = asyncio.create_task(
+            recovery.checkpoint_search(search_path, api.user_search_states, stop)
+        )
+        zip_export_manager.restore_pending(directory / "pending-zip.json", is_recipient_allowed)
     await zip_export_manager.start()
 
     # Запускаем фоновую задачу для подписок
@@ -4603,6 +4640,9 @@ async def post_shutdown(application):
     await rule34_limiter.stop()
     await search_admission.stop()
     await user_operation_gate.shutdown()
+    if docker_runtime() and "search_stop" in application.bot_data:
+        application.bot_data.pop("search_stop").set()
+        await application.bot_data.pop("search_checkpoint")
     if zip_export_manager is not None:
         await zip_export_manager.stop()
         zip_export_manager = None
@@ -4717,7 +4757,7 @@ def build_and_run_application() -> None:
 
     diagnostic_stage('application_constructed')
     logger.info('Telegram application constructed; bootstrap pending')
-    application.run_polling(allowed_updates=Update.ALL_TYPES)
+    application.run_polling(allowed_updates=Update.ALL_TYPES, bootstrap_retries=5)
     if restart_requested:
         sys.exit(RESTART_EXIT_CODE)
 
