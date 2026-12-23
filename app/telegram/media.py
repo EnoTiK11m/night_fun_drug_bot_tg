@@ -627,7 +627,6 @@ async def send_post_media(
     keyboard=None,
     retries: int = 2,
     has_spoiler: bool = False,
-    raise_on_timeout: bool = False,
 ):
     reply_markup = keyboard
     candidates = get_media_url_candidates(post)
@@ -748,7 +747,6 @@ async def send_post_media_to_chat(
     keyboard=None,
     retries: int = 2,
     has_spoiler: bool = False,
-    raise_on_timeout: bool = False,
     before_send=None,
 ):
     reply_markup = keyboard

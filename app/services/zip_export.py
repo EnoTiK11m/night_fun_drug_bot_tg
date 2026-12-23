@@ -1,7 +1,7 @@
 import asyncio
 import contextlib
 import logging
-from app.observability.logic_trace import traced_flow, annotate
+from app.observability.logic_trace import traced_flow
 import os
 import shutil
 import tempfile
@@ -851,7 +851,7 @@ class ZipExportManager:
                         sent_parts=0,
                         downloaded_bytes=job.progress.downloaded_bytes,
                         limit_reason=reason,
-                        message=self._limit_message(job, reason),
+                        message=self._limit_message(reason),
                     )
                 return ZipExportResult(
                     status="download_error",
@@ -911,7 +911,7 @@ class ZipExportManager:
                 sent_parts=job.progress.sent_parts,
                 downloaded_bytes=job.progress.downloaded_bytes,
                 limit_reason=exc.reason,
-                message=self._limit_message(job, exc.reason),
+                message=self._limit_message(exc.reason),
             )
         except (aiohttp.ClientError, OSError, ValueError) as exc:
             if (
@@ -993,18 +993,7 @@ class ZipExportManager:
         with contextlib.suppress(OSError):
             os.remove(archive_path)
 
-    def _partial_limit_result(self, job: ZipExportJob, reason: str) -> ZipExportResult:
-        return ZipExportResult(
-            status="partial" if job.progress.exported_files else "limit",
-            exported_files=job.progress.exported_files,
-            skipped_files=job.progress.skipped_files,
-            sent_parts=job.progress.sent_parts,
-            downloaded_bytes=job.progress.downloaded_bytes,
-            limit_reason=reason,
-            message=self._limit_message(job, reason),
-        )
-
-    def _limit_message(self, job: ZipExportJob, reason: str) -> str:
+    def _limit_message(self, reason: str) -> str:
         if reason == "file_count":
             return f"⚠️ Экспорт остановлен: достигнут лимит файлов ({self._max_files})."
         if reason == "file_size":

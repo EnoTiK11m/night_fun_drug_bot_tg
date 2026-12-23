@@ -2,7 +2,6 @@
 
 async def button_handler(runtime, update, context):
     """Обработчик нажатий кнопок"""
-    pass
     query = update.callback_query
     user_id = query.from_user.id
     raw_data = query.data
@@ -191,7 +190,6 @@ async def button_handler(runtime, update, context):
                     query.message,
                     user_id,
                     saved[0],
-                    edit=False,
                     is_more=True,
                     expected_generation=callback_generation,
                 ),
@@ -205,20 +203,35 @@ async def button_handler(runtime, update, context):
         post_id_text = data.replace("post_more_", "", 1)
         if post_id_text.isdigit():
             settings = await runtime.get_user_settings(user_id)
+            # Keep the original callback tokens, including their owner and one-shot status.
+            original = getattr(query.message, "reply_markup", None)
+            back_data = None
+            if isinstance(original, runtime.InlineKeyboardMarkup):
+                back_data = runtime.store_callback_payload("post_restore", original.to_json())
             await query.edit_message_reply_markup(
                 reply_markup=runtime.get_post_more_keyboard(
-                    int(post_id_text), runtime.should_show_tags_button(settings)
+                    int(post_id_text), runtime.should_show_tags_button(settings), back_data=back_data
                 )
             )
 
+    elif data.startswith("post_restore_"):
+        payload = await runtime.get_callback_payload("post_restore", data)
+        try:
+            markup = runtime.InlineKeyboardMarkup.de_json(runtime.json.loads(payload), None)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            markup = None
+        if not markup:
+            await query.message.reply_text("Срок действия меню истёк. Откройте пост заново.")
+            return
+        await query.edit_message_reply_markup(reply_markup=markup)
+
     elif data.startswith("post_compact_"):
+        # Older expanded menus only carry a post ID.
         post_id_text = data.replace("post_compact_", "", 1)
         if post_id_text.isdigit():
-            settings = await runtime.get_user_settings(user_id)
             await query.edit_message_reply_markup(
                 reply_markup=runtime.get_image_keyboard(
                     int(post_id_text),
-                    show_tags_button=runtime.should_show_tags_button(settings),
                     side_effect_callback=callback_issuer,
                 )
             )
@@ -917,7 +930,6 @@ async def button_handler(runtime, update, context):
             post,
             keyboard=runtime.get_image_keyboard(
                 int(post_id_text),
-                show_tags_button=runtime.should_show_tags_button(settings),
                 side_effect_callback=callback_issuer,
             ),
             settings=settings,
@@ -937,7 +949,6 @@ async def button_handler(runtime, update, context):
         await runtime.send_full_post_tags(
             query.message,
             post_id,
-            user_id,
             callback_issuer,
             page=page,
             edit=True,
@@ -949,7 +960,7 @@ async def button_handler(runtime, update, context):
             await query.message.reply_text("❌ Не удалось определить пост.")
             return
         await runtime.send_full_post_tags(
-            query.message, int(post_id_text), user_id, callback_issuer
+            query.message, int(post_id_text), callback_issuer
         )
 
     elif data == "settings":
@@ -1443,7 +1454,7 @@ async def button_handler(runtime, update, context):
             return
 
         preview_text, preview_keyboard = runtime.get_subscription_preview(
-            sub_query, 10, user_id, issuer=callback_issuer
+            sub_query, 10, issuer=callback_issuer
         )
         await query.message.reply_text(
             preview_text,
@@ -1545,7 +1556,6 @@ async def button_handler(runtime, update, context):
             caption,
             runtime.get_image_keyboard(
                 post["id"],
-                show_tags_button=runtime.should_show_tags_button(settings),
                 side_effect_callback=callback_issuer,
             ),
             settings=settings,

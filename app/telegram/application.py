@@ -200,12 +200,10 @@ from app.storage.database import (
     get_search_history,
     get_sent_post_ids,
     get_subscription_cache,
-    is_subscription_cache_stale,
     cache_post,
     get_cached_post,
     mark_post_sent,
     replace_subscription_cache,
-    SUBSCRIPTION_CACHE_MIN_AVAILABLE,
     DEFAULT_USER_SETTINGS,
     add_favorite,
     remove_favorite,
@@ -1095,7 +1093,6 @@ async def build_subscription_added_text(query: str, interval: int, user_id: int)
 def get_subscription_preview(
     query: str,
     interval: int,
-    user_id: int,
     *,
     issuer: OneShotCallbackIssuer,
     seconds: bool = False,
@@ -1372,7 +1369,6 @@ def build_caption_settings_text(settings: dict) -> str:
 async def send_full_post_tags(
     message,
     post_id: int,
-    user_id: int,
     issuer: OneShotCallbackIssuer,
     page: int = 0,
     edit: bool = False,
@@ -1627,7 +1623,6 @@ async def send_random_image(
     try:
         keyboard = get_random_image_keyboard(
             post_id,
-            should_show_tags_button(settings),
             side_effect_callback=callback_issuer,
         )
     except StaleCallbackIssuer:
@@ -1651,9 +1646,8 @@ async def send_image(
     message,
     user_id: int,
     tags: str,
-    edit: bool = False,
+    *,
     is_more: bool = False,
-    is_subscription: bool = False,
     expected_generation: int | None = None,
 ):
     """Отправка изображения"""
@@ -1661,7 +1655,7 @@ async def send_image(
         callback_issuer = callback_issuer_for(user_id, expected_generation)
     except StaleCallbackIssuer:
         return False
-    if not is_subscription and not str(tags).strip():
+    if not str(tags).strip():
         await message.reply_text(
             "❌ Укажите хотя бы один тег для поиска.",
             reply_markup=get_main_keyboard(),
@@ -1671,30 +1665,24 @@ async def send_image(
     blacklist = await get_user_blacklist(user_id)
     settings = await get_user_settings(user_id)
 
-    if not is_subscription and await reserve_search_cooldown(user_id):
+    if await reserve_search_cooldown(user_id):
         await message.reply_text(
             f"⏳ Подождите {SEARCH_COOLDOWN_SECONDS} сек. перед следующим поиском.",
             reply_markup=get_main_keyboard(),
         )
         return False
 
-    status_msg = None
-    if not is_subscription:  # Не показываем статус для подписок
-        status_msg = await message.reply_text("🔍 Ищу...")
-
-
+    status_msg = await message.reply_text("🔍 Ищу...")
     started_at = time.monotonic()
     try:
-        # Если это кнопка "ещё", используем улучшенную логику
         result = await search_service.select(user_id, tags, blacklist, settings)
         logger.info(
-            "Search post source=api user=%s tags=%r post=%s elapsed=%.3fs more=%s subscription=%s",
+            "Search post source=api user=%s tags=%r post=%s elapsed=%.3fs more=%s",
             user_id,
             tags,
             result.get("id") if result else None,
             time.monotonic() - started_at,
             is_more,
-            is_subscription,
         )
     except SearchBudgetExceeded:
         if status_msg:
@@ -1716,11 +1704,10 @@ async def send_image(
             tags,
             time.monotonic() - started_at,
         )
-        if not is_subscription:
-            await message.reply_text(
-                unavailable_text(trace_exc),
-                reply_markup=get_main_keyboard(),
-            )
+        await message.reply_text(
+            unavailable_text(trace_exc),
+            reply_markup=get_main_keyboard(),
+        )
         return False
 
     if status_msg:
@@ -1735,25 +1722,10 @@ async def send_image(
         # Строим описание на основе настроек
         caption = ""
         if settings.get("show_caption", True):
-            caption = await build_caption(settings, result, tags, is_subscription)
+            caption = await build_caption(settings, result, tags)
 
-        # Для подписок не добавляем кнопку подписки (чтобы избежать рекурсии)
-        show_tags_button = should_show_tags_button(settings)
         try:
-            if is_subscription:
-                keyboard = get_subscription_image_keyboard(
-                    post_id,
-                    tags,
-                    show_tags_button,
-                    side_effect_callback=callback_issuer,
-                )
-            else:
-                keyboard = get_image_keyboard(
-                    post_id,
-                    tags,
-                    show_tags_button,
-                    side_effect_callback=callback_issuer,
-                )
+            keyboard = get_image_keyboard(post_id, tags, side_effect_callback=callback_issuer)
         except StaleCallbackIssuer:
             keyboard = None
 
@@ -1776,32 +1748,30 @@ async def send_image(
 
         return delivered
     else:
-        if not is_subscription:
-            if is_more:
-                await message.reply_text(
-                    "❌ Больше не найдено постов по этому запросу.\n\n"
-                    "Попробуйте:\n"
-                    "• Другие теги\n"
-                    "• Новый поиск",
-                    reply_markup=get_main_keyboard(),
-                    parse_mode="Markdown",
-                )
-            else:
-                await message.reply_text(
-                    "❌ Ничего не найдено по запросу.\n\n"
-                    "Попробуйте:\n"
-                    "• Другие теги\n"
-                    "• Проверить правильность написания\n"
-                    "• Использовать `/tags` для поиска тегов",
-                    reply_markup=get_main_keyboard(),
-                    parse_mode="Markdown",
-                )
+        if is_more:
+            await message.reply_text(
+                "❌ Больше не найдено постов по этому запросу.\n\n"
+                "Попробуйте:\n"
+                "• Другие теги\n"
+                "• Новый поиск",
+                reply_markup=get_main_keyboard(),
+                parse_mode="Markdown",
+            )
+        else:
+            await message.reply_text(
+                "❌ Ничего не найдено по запросу.\n\n"
+                "Попробуйте:\n"
+                "• Другие теги\n"
+                "• Проверить правильность написания\n"
+                "• Использовать `/tags` для поиска тегов",
+                reply_markup=get_main_keyboard(),
+                parse_mode="Markdown",
+            )
         return False
 
 
 async def send_post_media(
     message, post: dict, caption: str = "", keyboard=None, settings: dict | None = None,
-    raise_on_timeout: bool = False,
 ):
     if settings:
         post = prepare_post_quality(post, normalize_feature_settings(settings))
@@ -1812,13 +1782,12 @@ async def send_post_media(
         keyboard,
         retries=MEDIA_SEND_RETRIES,
         has_spoiler=should_spoiler(settings, post),
-        raise_on_timeout=raise_on_timeout,
     )
 
 
 async def send_post_media_to_chat(
     bot, chat_id: int, post: dict, caption: str = "", keyboard=None,
-    settings: dict | None = None, raise_on_timeout: bool = False,
+    settings: dict | None = None,
     before_send=None,
 ):
     if settings:
@@ -1831,7 +1800,6 @@ async def send_post_media_to_chat(
         keyboard,
         retries=MEDIA_SEND_RETRIES,
         has_spoiler=should_spoiler(settings, post),
-        raise_on_timeout=raise_on_timeout,
         before_send=before_send,
     )
 
@@ -1993,7 +1961,6 @@ async def send_subscription_post_by_index(
     await send_post_media(
         message, post, caption, get_subscription_image_keyboard(
             post.get("id", 0),
-            show_tags_button=should_show_tags_button(settings),
             side_effect_callback=issuer,
         ), settings=settings
     )
@@ -2149,7 +2116,6 @@ async def send_favorites_gallery(
             caption if not delivered_posts and index == 0 else "",
             get_image_keyboard(
                 int(post.get("id") or 0),
-                show_tags_button=should_show_tags_button(settings),
                 side_effect_callback=issuer,
             ),
             settings=settings,
@@ -2442,7 +2408,6 @@ async def send_search_gallery(
                 keyboard = get_image_keyboard(
                     int(post.get("id") or 0),
                     query=tags,
-                    show_tags_button=should_show_tags_button(settings),
                     side_effect_callback=callback_issuer,
                 )
             except StaleCallbackIssuer:
@@ -3058,149 +3023,22 @@ def partition_digest_posts(posts: list[dict], settings: dict) -> tuple[list[dict
 async def send_digest_posts(
     message, user_id: int, posts: list[dict], lease: DigestClaimLease | None = None
 ) -> DigestDeliveryResult:
-    result = DigestDeliveryResult()
-    if not posts:
-        await message.reply_text("📨 Дайджест пока пуст.")
-        return result
-    if not is_recipient_allowed(user_id, user_id, "private"):
-        result.add("failed_ids", [digest_item_key(post) for post in posts[:10]])
-        return result
-    settings = normalize_feature_settings(await get_user_settings(user_id))
-    if lease is not None and any('digest_item_key' in post for post in posts):
-        original_count = len(posts)
-        posts = await prepare_digest_delivery(user_id, lease.claim_token, posts, settings)
-        result.filtered_count = original_count - len(posts)
-        if not posts:
-            return result
-    album_posts, standalone_posts = partition_digest_posts(posts, settings)
-    sequential_posts = list(standalone_posts)
-    in_flight: list[DigestItemKey] = []
-    if len(album_posts) > 1:
-        media = []
-        for index, post in enumerate(album_posts):
-            caption = "📨 Дайджест подписок" if index == 0 else ""
-            media.append(media_from_post(post, caption, should_spoiler(settings, post)))
-        album_item_keys = [digest_item_key(post) for post in album_posts]
-        if lease is not None and not await lease.ensure_owned():
-            result.add("failed_ids", album_item_keys)
-            result.add("failed_ids", [digest_item_key(post) for post in standalone_posts])
-            return result
-        in_flight = album_item_keys
-        request_started = False
-        try:
-            async def send_album():
-                nonlocal request_started
-                if not is_recipient_allowed(user_id, user_id, "private"):
-                    return False
-                if lease is not None and not await lease.ensure_owned():
-                    return False
-                request_started = True
-                return await message.reply_media_group(media=media)
-
-            sent = await execute_telegram_request(
-                send_album,
-                operation_name="digest_reply_media_group",
-                chat_id=user_id,
-            )
-            if sent is False:
-                result.add("failed_ids", in_flight)
-                result.add("failed_ids", [digest_item_key(post) for post in standalone_posts])
-                return result
-            result.add("delivered_ids", in_flight)
-            in_flight = []
-        except TimedOut:
-            result.add("ambiguous_ids", in_flight)
-            in_flight = []
-        except RetryAfter:
-            result.add("failed_ids", in_flight)
-            result.add("failed_ids", [digest_item_key(post) for post in standalone_posts])
-            return result
-        except asyncio.CancelledError as exc:
-            result.add("ambiguous_ids" if request_started else "failed_ids", in_flight)
-            raise DigestDeliveryCancelled(result) from exc
-        except Exception as exc:
-            if isinstance(exc, NetworkError) and not isinstance(exc, BadRequest):
-                result.add("ambiguous_ids", in_flight)
-                in_flight = []
-                sequential_posts = list(standalone_posts)
-            else:
-                logger.warning("Digest album failed, using sequential delivery: %s", exc)
-                sequential_posts = album_posts + standalone_posts
-                in_flight = []
-    elif album_posts:
-        sequential_posts = album_posts + standalone_posts
-
-    try:
-        for index, post in enumerate(sequential_posts):
-            key = digest_item_key(post)
-            if not is_recipient_allowed(user_id, user_id, "private"):
-                result.add("failed_ids", [
-                    digest_item_key(item) for item in sequential_posts[index:]
-                ])
-                return result
-            if lease is not None and not await lease.ensure_owned():
-                result.add("failed_ids", [
-                    digest_item_key(item) for item in sequential_posts[index:]
-                ])
-                return result
-            in_flight = [key]
-            keyboard = None
-            try:
-                keyboard = get_subscription_image_keyboard(
-                    post.get("id", 0),
-                    side_effect_callback=subscription_callback_issuer_for(user_id),
-                )
-                delivered = await send_post_media(
-                    message,
-                    post,
-                    caption="📨 Дайджест подписок" if index == 0 else "",
-                    keyboard=keyboard,
-                    settings=settings,
-                    raise_on_timeout=True,
-                )
-            except TimedOut:
-                result.add("ambiguous_ids", [key])
-            except NetworkError as exc:
-                if isinstance(exc, BadRequest):
-                    result.add("failed_ids", [
-                        digest_item_key(item) for item in sequential_posts[index:]
-                    ])
-                    if keyboard is not None:
-                        revoke_unsent_keyboard_callbacks(keyboard)
-                    logger.warning(
-                        "Digest item rejected user=%s key=%s: %s",
-                        user_id, key, exc,
-                    )
-                    return result
-                result.add("ambiguous_ids", [key])
-            except Exception as exc:
-                result.add("failed_ids", [
-                    digest_item_key(item) for item in sequential_posts[index:]
-                ])
-                if keyboard is not None:
-                    revoke_unsent_keyboard_callbacks(keyboard)
-                logger.warning(
-                    "Digest item delivery failed user=%s key=%s type=%s: %s",
-                    user_id, key, type(exc).__name__, exc,
-                )
-                return result
-            else:
-                result.add("delivered_ids" if delivered else "failed_ids", [key])
-                if not delivered:
-                    revoke_unsent_keyboard_callbacks(keyboard)
-            in_flight = []
-    except asyncio.CancelledError as exc:
-        result.add("ambiguous_ids", in_flight)
-        raise DigestDeliveryCancelled(result) from exc
-    return result
+    return await _deliver_digest(user_id, posts, lease, message=message)
 
 
 @traced_flow("digest", user_arg="user_id")
 async def send_digest_to_chat(
     bot, user_id: int, posts: list[dict], lease: DigestClaimLease | None = None
 ) -> DigestDeliveryResult:
+    return await _deliver_digest(user_id, posts, lease, bot=bot)
+
+
+async def _deliver_digest(user_id, posts, lease, *, message=None, bot=None) -> DigestDeliveryResult:
+    """Manual replies and scheduled sends share the same delivery accounting."""
     result = DigestDeliveryResult()
     if not posts:
+        if message is not None:
+            await message.reply_text("📨 Дайджест пока пуст.")
         return result
     if not is_recipient_allowed(user_id, user_id, "private"):
         result.add("failed_ids", [digest_item_key(post) for post in posts[:10]])
@@ -3239,11 +3077,13 @@ async def send_digest_to_chat(
                 if lease is not None and not await lease.ensure_owned():
                     return False
                 request_started = True
+                if message is not None:
+                    return await message.reply_media_group(media=media)
                 return await bot.send_media_group(chat_id=user_id, media=media)
 
             sent = await execute_telegram_request(
                 send_album,
-                operation_name="digest_send_media_group",
+                operation_name="digest_reply_media_group" if message is not None else "digest_send_media_group",
                 chat_id=user_id,
             )
             if sent is False:
@@ -3271,7 +3111,7 @@ async def send_digest_to_chat(
                 in_flight = []
                 sequential_posts = list(standalone_posts)
             else:
-                logger.warning("Scheduled digest album failed, using sequential delivery: %s", exc)
+                logger.warning("Digest album failed, using sequential delivery: %s", exc)
                 sequential_posts = album_posts + standalone_posts
                 in_flight = []
     elif album_posts:
@@ -3302,16 +3142,16 @@ async def send_digest_to_chat(
                     post.get("id", 0),
                     side_effect_callback=subscription_callback_issuer_for(user_id),
                 )
-                delivered = await send_post_media_to_chat(
-                    bot,
-                    user_id,
-                    post,
-                    caption="📨 Дайджест подписок" if index == 0 else "",
-                    keyboard=keyboard,
-                    settings=settings,
-                    raise_on_timeout=True,
-                    before_send=digest_delivery_allowed,
-                )
+                caption = "📨 Дайджест подписок" if index == 0 else ""
+                if message is not None:
+                    delivered = await send_post_media(
+                        message, post, caption=caption, keyboard=keyboard, settings=settings
+                    )
+                else:
+                    delivered = await send_post_media_to_chat(
+                        bot, user_id, post, caption=caption, keyboard=keyboard,
+                        settings=settings, before_send=digest_delivery_allowed,
+                    )
             except TimedOut:
                 result.add("ambiguous_ids", [key])
             except NetworkError as exc:
@@ -3322,7 +3162,7 @@ async def send_digest_to_chat(
                     if keyboard is not None:
                         revoke_unsent_keyboard_callbacks(keyboard)
                     logger.warning(
-                        "Scheduled digest item rejected user=%s key=%s: %s",
+                        "Digest item rejected user=%s key=%s: %s",
                         user_id, key, exc,
                     )
                     return result
@@ -3334,7 +3174,7 @@ async def send_digest_to_chat(
                 if keyboard is not None:
                     revoke_unsent_keyboard_callbacks(keyboard)
                 logger.warning(
-                    "Scheduled digest item delivery failed user=%s key=%s type=%s: %s",
+                    "Digest item delivery failed user=%s key=%s type=%s: %s",
                     user_id, key, type(exc).__name__, exc,
                 )
                 return result
@@ -3720,7 +3560,6 @@ async def message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         preview_text, preview_keyboard = get_subscription_preview(
             query,
             interval,
-            user_id,
             issuer=callback_issuer_for(user_id, flow_generation),
             seconds=True,
         )
@@ -4390,7 +4229,6 @@ async def id_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
             keyboard = get_image_keyboard(
                 post_id,
-                show_tags_button=should_show_tags_button(settings),
                 side_effect_callback=side_effect_callback_for(user_id),
             )
 
@@ -4512,7 +4350,6 @@ async def maintenance_loop(
             try:
                 bot_state.cleanup_recent_posts(now=now)
                 bot_state.cleanup_callback_payloads()
-                api.cleanup_search_states(now=now)
                 temporary_user_state.cleanup_expired(
                     USER_STATE_TTL_MINUTES * 60,
                     now=now,
@@ -4549,9 +4386,6 @@ async def heartbeat_loop():
     while True:
         try:
             await asyncio.sleep(HEARTBEAT_INTERVAL_SECONDS)
-            export_stats = zip_export_manager.stats() if zip_export_manager else {
-                "queued": 0, "active": 0, "tracked_users": 0,
-            }
             await api.breaker.notify()
             refresh_diagnostic_runtime()
             await subscription_snapshot(DB_PATH)

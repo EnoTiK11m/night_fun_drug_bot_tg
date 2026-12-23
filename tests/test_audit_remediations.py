@@ -46,12 +46,8 @@ class SearchFilterInvariantTests(unittest.IsolatedAsyncioTestCase):
             }
             for name, replacement in replacements.items():
                 stack.enter_context(patch.object(bot, name, replacement))
-            for name in ("get_random_image", "get_next_image", "get_global_random_image"):
-                stack.enter_context(
-                    patch.object(bot.api, name, AsyncMock(return_value=rejected))
-                )
+            stack.enter_context(patch.object(bot.api, "get_global_random_image", AsyncMock(return_value=rejected)))
             stack.enter_context(patch.object(bot.api, "search", AsyncMock(side_effect=[[rejected], []])))
-            stack.enter_context(patch.object(bot.api, "save_search_state", AsyncMock()))
             if mode == "random":
                 delivered = await bot.send_random_image(message, 1)
             else:

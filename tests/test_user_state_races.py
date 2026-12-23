@@ -173,7 +173,7 @@ class UserStateRaceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_duplicate_subscription_create_executes_db_once(self):
         _text, keyboard = bot.get_subscription_preview(
-            "tag", 10, 1, issuer=bot.callback_issuer_for(1)
+            "tag", 10, issuer=bot.callback_issuer_for(1)
         )
         data = keyboard.inline_keyboard[0][0].callback_data
         first_update, first_query = callback_update(data)
@@ -467,7 +467,6 @@ class UserStateRaceTests(unittest.IsolatedAsyncioTestCase):
             patch.object(bot, "get_user_settings", AsyncMock(return_value={"show_caption": False})),
             patch.object(bot, "get_sent_post_ids", AsyncMock(return_value=set())),
             patch.object(bot.search_service, "select", side_effect=delayed_search),
-            patch.object(bot.api, "save_search_state", AsyncMock()),
             patch.object(bot, "remember_and_cache_post", AsyncMock()),
             patch.object(bot, "save_user_query", AsyncMock()),
             patch.object(bot, "send_post_media", send_media),

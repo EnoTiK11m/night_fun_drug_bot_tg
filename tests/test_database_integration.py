@@ -520,7 +520,7 @@ class SubscriptionCacheTests(TempDatabaseTestCase):
         self.assertEqual(post_10["preview_url"], "https://example.test/10-preview.jpg")
 
     async def test_subscription_cache_stale_when_empty_or_old(self):
-        self.assertTrue(await database.is_subscription_cache_stale(1, "tag"))
+        self.assertEqual(await database.get_subscription_cache(1, "tag"), ([], None))
 
 
 class PostCacheTests(TempDatabaseTestCase):
@@ -548,7 +548,7 @@ class PostCacheTests(TempDatabaseTestCase):
         await database.replace_subscription_cache(1, "tag", [
             {"id": "10", "file_url": "https://example.test/10.jpg"},
         ])
-        self.assertFalse(await database.is_subscription_cache_stale(1, "tag"))
+        self.assertTrue((await database.get_subscription_cache(1, "tag"))[0])
 
         async with database.connect_db() as db:
             await db.execute("""
@@ -558,7 +558,7 @@ class PostCacheTests(TempDatabaseTestCase):
             """, (1, "tag"))
             await db.commit()
 
-        self.assertTrue(await database.is_subscription_cache_stale(1, "tag"))
+        self.assertEqual(await database.get_subscription_cache(1, "tag"), ([], None))
 
     async def test_get_favorites_without_limit_returns_all_saved_posts(self):
         for post_id in range(12):

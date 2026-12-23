@@ -1,5 +1,7 @@
 import unittest
 from unittest import mock
+from test_database_integration import TempDatabaseTestCase
+from app.services.search import ProgressiveSearch, SearchBudgetExceeded
 
 from app.integrations.rule34.client import rule34API
 
@@ -19,39 +21,39 @@ class FakeRule34API(rule34API):
         return self.pages.get(pid)
 
 
-class ApiPaginationTests(unittest.IsolatedAsyncioTestCase):
-    async def test_legacy_api_search_can_reach_page_six(self):
+class ApiPaginationTests(TempDatabaseTestCase):
+    async def test_search_can_reach_page_six(self):
         pages = {pid: [{'id': pid + 1, 'file_url': ''}] for pid in range(6)}
         pages[6] = [{'id': 42, 'file_url': 'https://example.test/a.jpg'}]
         api = FakeRule34API(pages)
-        self.assertEqual((await api.get_random_image('tag', set()))['id'], 42)
+        self.assertEqual((await ProgressiveSearch(api).select(1, 'tag', set(), {}))['id'], 42)
     async def test_random_search_stops_after_interactive_page_limit(self):
         pages = {
-            pid: [{"id": str(pid), "file_url": ""}]
+            pid: [{"id": str(pid + 1), "file_url": ""}]
             for pid in range(30)
         }
         pages[30] = [{"id": "777", "file_url": "https://example.test/777.jpg"}]
         api = FakeRule34API(pages)
 
-        result = await api.get_random_image("tag", set())
-
-        self.assertIsNone(result)
+        with self.assertRaises(SearchBudgetExceeded):
+            await ProgressiveSearch(api).select(1, "tag", set(), {})
         self.assertEqual(api.requested_pids, list(range(12)))
 
     async def test_next_search_stops_after_interactive_page_limit(self):
         pages = {
-            pid: [{"id": str(pid), "file_url": "https://example.test/old.jpg"}]
+            pid: [{"id": str(pid + 1), "file_url": "https://example.test/old.jpg"}]
             for pid in range(30)
         }
         pages[30] = [{"id": "888", "file_url": "https://example.test/888.jpg"}]
         api = FakeRule34API(pages)
-        excluded = set(range(30))
+        excluded = set(range(1, 31))
 
-        result = await api.get_next_image(1, "tag", set(), excluded)
-
-        self.assertIsNone(result)
+        with self.assertRaises(SearchBudgetExceeded):
+            await ProgressiveSearch(api).select(1, "tag", set(), {}, excluded=excluded)
         self.assertEqual(api.requested_pids, list(range(12)))
-        self.assertEqual(api.user_search_states[1]["current_pid"], 12)
+        with self.assertRaises(SearchBudgetExceeded):
+            await ProgressiveSearch(api).select(1, "tag", set(), {}, excluded=excluded)
+        self.assertEqual(api.requested_pids[12], 12)
 
     async def test_random_without_tags_uses_blacklist_only_search(self):
         pages = {
@@ -59,7 +61,8 @@ class ApiPaginationTests(unittest.IsolatedAsyncioTestCase):
         }
         api = FakeRule34API(pages)
 
-        result = await api.get_random_image("", {"blocked"})
+        with mock.patch("app.integrations.rule34.client.random.randint", return_value=0):
+            result = await api.get_global_random_image({"blocked"})
 
         self.assertEqual(result["id"], "777")
         self.assertTrue(api.search_kwargs[0]["allow_blacklist_only"])

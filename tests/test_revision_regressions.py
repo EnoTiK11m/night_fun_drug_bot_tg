@@ -8,7 +8,6 @@ from contextlib import asynccontextmanager
 import app.telegram.application as bot
 import app.telegram.keyboards as bot_keyboards
 import app.telegram.state as bot_state
-import app.integrations.rule34.client as api_handler
 import tempfile
 import time
 import threading
@@ -26,14 +25,10 @@ class FormattingRegressionTests(unittest.IsolatedAsyncioTestCase):
         for chunk in chunks:
             self.assertLessEqual(len(chunk), 3500)
             self.assertEqual(chunk.count('`') % 2, 0)
-    async def test_idle_post_and_api_state_are_cleaned_without_access(self):
+    async def test_idle_posts_are_cleaned_without_access(self):
         with patch.object(bot_state, 'recent_posts', {1: ({'id': 1}, 0)}):
             bot_state.cleanup_recent_posts(now=100000)
             self.assertEqual(bot_state.recent_posts, {})
-        api = api_handler.rule34API()
-        api.user_search_states[1] = {'last_used': 0, 'used_posts': {1}}
-        api.cleanup_search_states(now=100000)
-        self.assertEqual(api.user_search_states, {})
 
     async def test_callback_database_write_does_not_block_event_loop_and_survives_restart(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(bot_state, 'DB_PATH', directory + '/callbacks.db'):

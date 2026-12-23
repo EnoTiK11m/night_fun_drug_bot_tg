@@ -32,9 +32,6 @@ class SubscriptionCachedBlacklistRegressionTests(unittest.IsolatedAsyncioTestCas
                 AsyncMock(return_value=([blocked, allowed], "now")),
             ),
             patch.object(
-                bot, "is_subscription_cache_stale", AsyncMock(return_value=False)
-            ),
-            patch.object(
                 bot.api, "search_subscription_cache", AsyncMock(return_value=[blocked, allowed])
             ) as search,
             patch.object(bot.random, "choice", side_effect=lambda posts: posts[0]),
@@ -67,9 +64,6 @@ class SubscriptionCachedBlacklistRegressionTests(unittest.IsolatedAsyncioTestCas
                 bot,
                 "get_subscription_cache",
                 AsyncMock(side_effect=[([], None), (fresh_posts, "now")]),
-            ),
-            patch.object(
-                bot, "is_subscription_cache_stale", AsyncMock(return_value=True)
             ),
             patch.object(
                 bot.api,

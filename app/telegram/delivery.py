@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import math
-from app.observability.logic_trace import trace_event, trace_error, current_trace, traced_request, next_attempt
+from app.observability.logic_trace import trace_event, trace_error, traced_request, next_attempt
 import time
 from collections import deque
 from contextvars import ContextVar

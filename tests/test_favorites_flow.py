@@ -321,7 +321,6 @@ class FavoritesFlowTests(unittest.IsolatedAsyncioTestCase):
         keyboard = bot.get_image_keyboard(
             123,
             query="tag",
-            show_tags_button=True,
             side_effect_callback=bot.side_effect_callback_for(1),
         )
         rows = keyboard.inline_keyboard
@@ -446,6 +445,38 @@ class FavoritesFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("post_tags_123", callbacks)
         self.assertIn("post_original_123", callbacks)
         query.edit_message_text.assert_not_awaited()
+
+    async def test_back_restores_original_buttons_and_one_shot_tokens(self):
+        issue = bot.side_effect_callback_for(1)
+        for original in (
+            bot.get_image_keyboard(123, "long query " * 20, side_effect_callback=issue),
+            bot.get_random_image_keyboard(123, side_effect_callback=issue),
+            bot.get_subscription_image_keyboard(123, "tag", side_effect_callback=issue),
+        ):
+            update, query = make_callback_update("post_more_123")
+            query.message.reply_markup = original
+            query.edit_message_reply_markup = AsyncMock()
+            with patch.object(bot, "get_user_settings", AsyncMock(return_value={"show_tags_button": False})):
+                await bot.button_handler(update, SimpleNamespace())
+            expanded = query.edit_message_reply_markup.await_args.kwargs["reply_markup"]
+            back = expanded.inline_keyboard[-1][0].callback_data
+            self.assertTrue(back.startswith("post_restore_"))
+            self.assertLessEqual(len(back.encode()), 64)
+            self.assertNotIn("post_tags_123", expanded.to_json())
+            await bot_state.flush_callback_payloads()
+            bot_state.callback_payloads.clear()
+            update, query = make_callback_update(back)
+            query.edit_message_reply_markup = AsyncMock()
+            await bot.button_handler(update, SimpleNamespace())
+            restored = query.edit_message_reply_markup.await_args.kwargs["reply_markup"]
+            self.assertEqual(restored.to_dict(), original.to_dict())
+
+    async def test_missing_menu_does_not_create_new_buttons(self):
+        update, query = make_callback_update("post_restore_missing")
+        query.edit_message_reply_markup = AsyncMock()
+        await bot.button_handler(update, SimpleNamespace())
+        query.edit_message_reply_markup.assert_not_awaited()
+        query.message.reply_text.assert_awaited_once()
 
     def test_spoiler_mode_respects_rating(self):
         self.assertTrue(bot.should_spoiler({"spoiler_mode": "all"}, {"rating": "s"}))

@@ -221,19 +221,6 @@ async def get_subscription_cache(runtime, user_id, query):
         return posts, row[0] if row and row[0] else None
 
 
-async def is_subscription_cache_stale(runtime, user_id, query):
-    async with runtime.connect_db() as db:
-        cursor = await db.execute("""
-            SELECT 1
-            FROM subscription_cache
-            WHERE user_id = ?
-              AND query = ?
-              AND datetime(cached_at) >= datetime('now', '-' || ? || ' minutes')
-            LIMIT 1
-        """, (user_id, query.strip(), runtime.SUBSCRIPTION_CACHE_TTL_MINUTES))
-        return await cursor.fetchone() is None
-
-
 @db_operation("subscription.cache.replace")
 async def replace_subscription_cache(runtime, user_id, query, posts):
     query = query.strip()

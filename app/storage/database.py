@@ -61,7 +61,6 @@ CACHE_RETENTION_MIGRATION_VERSION = 3
 DIGEST_RETRY_MIGRATION_VERSION = 4
 DELIVERY_FAILURE_CLAIM_MIGRATION_VERSION = 5
 SUBSCRIPTION_CACHE_TTL_MINUTES = 60
-SUBSCRIPTION_CACHE_MIN_AVAILABLE = 20
 SUBSCRIPTION_PAUSE_SETTING = "subscription_pause_until"
 SQLITE_TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 MAIN_SETTING_FIELDS = (
@@ -365,10 +364,6 @@ async def get_cached_post(post_id: int) -> Optional[Dict[str, Any]]:
 
 async def get_subscription_cache(user_id: int, query: str) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     return await cache_repository.get_subscription_cache(sys.modules[__name__], user_id, query)
-
-
-async def is_subscription_cache_stale(user_id: int, query: str) -> bool:
-    return await cache_repository.is_subscription_cache_stale(sys.modules[__name__], user_id, query)
 
 
 async def replace_subscription_cache(user_id: int, query: str, posts: List[Dict[str, Any]]) -> Dict[str, int]:

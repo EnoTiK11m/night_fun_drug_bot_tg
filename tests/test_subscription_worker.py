@@ -734,7 +734,6 @@ class SubscriptionCacheSelectionTests(unittest.IsolatedAsyncioTestCase):
                 ([], None),
                 (cached_after_refresh, "now"),
             ])),
-            patch.object(bot, "is_subscription_cache_stale", AsyncMock(return_value=True)),
             patch.object(
                 bot.api,
                 "search_subscription_cache",
@@ -753,7 +752,7 @@ class SubscriptionCacheSelectionTests(unittest.IsolatedAsyncioTestCase):
         search.assert_awaited_once()
         replace_cache.assert_awaited_once_with(1, "tag", fresh_posts)
 
-    async def test_uses_stale_cache_when_refresh_times_out(self):
+    async def test_uses_remaining_valid_cache_when_refresh_times_out(self):
         cached_posts = [
             {"id": 10, "file_url": "https://example.test/10.jpg"},
             {"id": 11, "file_url": "https://example.test/11.jpg"},
@@ -761,7 +760,6 @@ class SubscriptionCacheSelectionTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(bot, "get_subscription_cache", AsyncMock(return_value=(cached_posts, "old"))),
-            patch.object(bot, "is_subscription_cache_stale", AsyncMock(return_value=True)),
             patch.object(
                 bot.api,
                 "search_subscription_cache",

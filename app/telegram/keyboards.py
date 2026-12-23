@@ -99,7 +99,6 @@ def build_post_keyboard(
     action_rows: list[list[InlineKeyboardButton]] | None = None,
     query: str = "",
     sub_query: str = "",
-    show_tags_button: bool = True,
     *,
     side_effect_callback: Callable[[str], str],
 ) -> InlineKeyboardMarkup:
@@ -133,7 +132,7 @@ def build_post_keyboard(
 
 
 def get_post_more_keyboard(
-    post_id: int, show_tags_button: bool = True
+    post_id: int, show_tags_button: bool = True, *, back_data: str | None = None
 ) -> InlineKeyboardMarkup:
     rows = []
     if show_tags_button:
@@ -141,7 +140,7 @@ def get_post_more_keyboard(
     rows.extend([
         [InlineKeyboardButton("🔎 Оригинал", callback_data=f"post_original_{post_id}")],
         [get_site_button(post_id)],
-        [InlineKeyboardButton("◀️ Назад", callback_data=f"post_compact_{post_id}")],
+        [InlineKeyboardButton("◀️ Назад", callback_data=back_data or f"post_compact_{post_id}")],
     ])
     return InlineKeyboardMarkup(rows)
 
@@ -613,7 +612,6 @@ async def get_caption_settings_keyboard(user_id: int) -> InlineKeyboardMarkup:
 def get_image_keyboard(
     post_id: int,
     query: str = "",
-    show_tags_button: bool = True,
     *,
     side_effect_callback: Callable[[str], str],
 ) -> InlineKeyboardMarkup:
@@ -626,14 +624,12 @@ def get_image_keyboard(
             ]
         ],
         query=query,
-        show_tags_button=show_tags_button,
         side_effect_callback=side_effect_callback,
     )
 
 
 def get_random_image_keyboard(
     post_id: int,
-    show_tags_button: bool = True,
     *,
     side_effect_callback: Callable[[str], str],
 ) -> InlineKeyboardMarkup:
@@ -645,7 +641,6 @@ def get_random_image_keyboard(
                 InlineKeyboardButton("🔍 Новый поиск", callback_data="search"),
             ]
         ],
-        show_tags_button=show_tags_button,
         side_effect_callback=side_effect_callback,
     )
 
@@ -653,13 +648,11 @@ def get_random_image_keyboard(
 def get_subscription_image_keyboard(
     post_id: int,
     sub_query: str = "",
-    show_tags_button: bool = True,
     *,
     side_effect_callback: Callable[[str], str],
 ) -> InlineKeyboardMarkup:
     return build_post_keyboard(
         post_id,
         sub_query=sub_query,
-        show_tags_button=show_tags_button,
         side_effect_callback=side_effect_callback,
     )

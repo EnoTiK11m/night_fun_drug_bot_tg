@@ -182,7 +182,6 @@ async def _process_claimed_subscription(runtime, app, subscription, processing_t
             keyboard = runtime.get_subscription_image_keyboard(
                 post_id,
                 query,
-                runtime.should_show_tags_button(settings),
                 side_effect_callback=runtime.subscription_callback_issuer_for(user_id),
             )
 

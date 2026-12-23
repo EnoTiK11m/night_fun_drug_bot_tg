@@ -29,14 +29,10 @@ logger = logging.getLogger(__name__)
 API_SEARCH_RETRIES = 2
 API_SEARCH_TIMEOUT_SECONDS = 45
 INTERACTIVE_PAGE_LIMIT = 250
-INTERACTIVE_SEARCH_TIMEOUT_SECONDS = 35
-INTERACTIVE_REQUEST_BUDGET = 12
-INTERACTIVE_MAX_PAGES_PER_SEARCH = INTERACTIVE_REQUEST_BUDGET
 GLOBAL_RANDOM_PAGE_LIMIT = 50
 GLOBAL_RANDOM_MAX_PAGE = 200
 GLOBAL_RANDOM_MAX_ATTEMPTS = 3
 GLOBAL_RANDOM_TIMEOUT_SECONDS = 15
-SUBSCRIPTION_CACHE_SEARCH_TIMEOUT_SECONDS = 120
 INTERACTIVE_REQUEST_CONCURRENCY = 2
 BACKGROUND_REQUEST_CONCURRENCY = 1
 
@@ -53,21 +49,12 @@ def interactive_deadline(handler):
 
 
 class rule34API:
-    def cleanup_search_states(self, now=None):
-        now = time.monotonic() if now is None else now
-        for user, state in list(self.user_search_states.items()):
-            if now - state.get('last_used', 0) > 1800:
-                self.user_search_states.pop(user, None)
-        while len(self.user_search_states) > 2000:
-            user = min(self.user_search_states, key=lambda key: self.user_search_states[key].get('last_used', 0))
-            self.user_search_states.pop(user, None)
     def __init__(self, *, limiter=None, breaker=None):
         self.session: Optional[aiohttp.ClientSession] = None
         self.interactive_semaphore = asyncio.Semaphore(INTERACTIVE_REQUEST_CONCURRENCY)
         self.background_semaphore = asyncio.Semaphore(BACKGROUND_REQUEST_CONCURRENCY)
         self.limiter = rule34_limiter if limiter is None else limiter
         self.breaker = rule34_outage if breaker is None else breaker
-        self.user_search_states = {}
 
     @asynccontextmanager
     async def _request(self, url, params, timeout, kind, endpoint):
@@ -160,30 +147,6 @@ class rule34API:
                 search_tags += f" -{blocked_tag}"
 
         return search_tags.strip()
-
-    @staticmethod
-    def _post_id(post: Dict) -> Optional[int]:
-        try:
-            return int(post.get("id"))
-        except (TypeError, ValueError):
-            return None
-
-    async def save_search_state(
-        self,
-        user_id: int,
-        tags: str,
-        blacklist: Set[str],
-        current_post_id: Optional[int] = None
-    ):
-        """Сохранить состояние поиска для кнопки 'ещё'"""
-        self.user_search_states[user_id] = {
-            'last_used': time.monotonic(),
-            'tags': tags,
-            'blacklist': blacklist,
-            'current_pid': 0,
-            'used_posts': {current_post_id} if current_post_id is not None else set()
-        }
-        self.cleanup_search_states()
 
     @traced_flow("rule34", query_arg="tags", inherit=True)
     @traced_request("rule34", "post_search")
@@ -291,51 +254,6 @@ class rule34API:
                 raise APITemporaryError("Rule34 API request failed") from e
 
     @interactive_deadline
-    async def get_random_image(
-        self,
-        tags: str,
-        blacklist: Set[str],
-        excluded_post_ids: Optional[Set[int]] = None
-    ) -> Optional[Dict]:
-        """Получить случайное изображение (для нового поиска)"""
-        logger.debug("get_random_image called with tags %r", tags)
-        excluded_post_ids = excluded_post_ids or set()
-
-        pid = 0
-        scanned_pages = 0
-        while scanned_pages < INTERACTIVE_MAX_PAGES_PER_SEARCH:
-            posts = await self.search(
-                tags=tags,
-                blacklist=blacklist,
-                limit=INTERACTIVE_PAGE_LIMIT,
-                pid=pid,
-                timeout=INTERACTIVE_SEARCH_TIMEOUT_SECONDS,
-                request_kind="interactive",
-                allow_blacklist_only=not tags.strip(),
-            )
-
-            if not posts:
-                logger.debug("No posts found on page %s, stopping search", pid)
-                return None
-
-            logger.debug("Found %s posts on page %s", len(posts), pid)
-            valid_posts = [
-                post for post in posts
-                if post.get("file_url") and self._post_id(post) not in excluded_post_ids
-            ]
-            if valid_posts:
-                selected_post = random.choice(valid_posts)
-                logger.debug("Selected post ID: %s", selected_post.get("id"))
-                return selected_post
-
-            logger.debug("All valid posts on page %s were already shown", pid)
-            pid += 1
-            scanned_pages += 1
-
-        logger.debug("Interactive search stopped after %s pages", scanned_pages)
-        return None
-
-    @interactive_deadline
     async def get_global_random_image(
         self,
         blacklist: Set[str],
@@ -412,77 +330,6 @@ class rule34API:
             "Global random search stopped after %s attempts",
             GLOBAL_RANDOM_MAX_ATTEMPTS,
         )
-        return None
-
-    @interactive_deadline
-    async def get_next_image(
-        self,
-        user_id: int,
-        tags: str,
-        blacklist: Set[str],
-        excluded_post_ids: Optional[Set[int]] = None
-    ) -> Optional[Dict]:
-        """Получить следующее изображение (для кнопки 'ещё')"""
-        logger.debug("get_next_image for user %s with tags %r", user_id, tags)
-        excluded_post_ids = excluded_post_ids or set()
-
-        self.cleanup_search_states()
-        search_state = self.user_search_states.get(user_id)
-        if not search_state or search_state['tags'] != tags or search_state['blacklist'] != blacklist:
-            search_state = {
-                'tags': tags,
-                'last_used': time.monotonic(),
-                'blacklist': blacklist,
-                'current_pid': 0,
-                'used_posts': set()
-            }
-            self.user_search_states[user_id] = search_state
-            self.cleanup_search_states()
-        search_state['last_used'] = time.monotonic()
-
-        scanned_pages = 0
-        while scanned_pages < INTERACTIVE_MAX_PAGES_PER_SEARCH:
-            posts = await self.search(
-                tags=tags,
-                blacklist=blacklist,
-                limit=INTERACTIVE_PAGE_LIMIT,
-                pid=search_state['current_pid'],
-                timeout=INTERACTIVE_SEARCH_TIMEOUT_SECONDS,
-                request_kind="interactive"
-            )
-
-            if not posts:
-                logger.debug("No posts found on page %s, stopping search", search_state["current_pid"])
-                return None
-
-            used_posts = search_state['used_posts'] | excluded_post_ids
-            valid_posts = [
-                post for post in posts
-                if post.get("file_url") and self._post_id(post) not in used_posts
-            ]
-
-            if valid_posts:
-                selected_post = random.choice(valid_posts)
-                selected_post_id = self._post_id(selected_post)
-                if selected_post_id is not None:
-                    search_state['used_posts'].add(selected_post_id)
-                logger.debug(
-                    "Selected next post ID %s from page %s",
-                    selected_post.get("id"),
-                    search_state["current_pid"]
-                )
-                return selected_post
-
-            search_state['current_pid'] += 1
-            search_state['used_posts'].clear()
-            scanned_pages += 1
-            logger.debug(
-                "All posts on page %s used, moving to page %s",
-                search_state["current_pid"] - 1,
-                search_state["current_pid"]
-            )
-
-        logger.debug("Next image search stopped after %s pages", scanned_pages)
         return None
 
     async def search_subscription_cache(
