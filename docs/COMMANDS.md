@@ -54,17 +54,18 @@
 | `/adminstats` | Runtime-метрики, uptime и статистика базы | Выполняет DB-проверки и подсчёты |
 | `/retry_failed` | Повторить до 20 записей очереди неудачных доставок | Отправляет медиа и обновляет очередь; доступ и claim проверяются перед отправкой |
 | `/restart` | Graceful shutdown с кодом `42` | Для следующего запуска нужен watchdog / restart policy |
-| `/version` | Commit, ветка, дата commit и локальные изменения | Только личный чат; нужны Git и checkout |
-| `/update_check` | Проверить configured remote/branch | Только личный чат; выполняет `git fetch`, обновляет Git refs, не рабочие файлы |
-| `/update` | Backup SQLite, fast-forward обновление, проверки и restart | Только личный чат; отказывается при изменённой рабочей копии |
+| `/version` | Версия проекта | Только личный чат; Git checkout или записанный host updater развёрнутый commit |
+| `/update_check` | Проверить наличие обновления | Только личный чат; в checkout выполняет `git fetch`, при наличии deployment state сравнивает commit с GitHub API без Git |
+| `/update` | Локальное обновление или запрос host updater | Только личный чат; Git checkout требует чистую рабочую копию, Docker записывает `logs/update-request` |
 
 `/health`, `/adminstats`, `/retry_failed` и `/restart` не имеют отдельного запрета
 группового чата для администратора. `/diag`, `/version`, `/update_check`, `/update`
 явно требуют личный чат. `/diag` проверяет права до snapshot и доступа к SQLite.
 
 Updater не принимает remote, ветку или shell-аргументы из Telegram.
-Он использует только настройки окружения и `git pull --ff-only`.
-Подробности обновления и остановки: [Production](PRODUCTION.md#обновление).
+Локальное обновление использует настройки окружения и `git pull --ff-only`.
+В Docker команда записывает фиксированный запрос; отдельный host updater проверяет main, выполняет сборку и при необходимости откат. Если установлен systemd `.path`, запрос запускает сервис без ожидания 15-минутного таймера. Обычный Docker Compose сам по себе host updater не устанавливает.
+Подробности: [Production](PRODUCTION.md#обновление) · [Auto-update](AUTO_UPDATE.md).
 Поля `/diag` и ограничения: [Observability](observability.md).
 
 ## Интерфейс и навигация

@@ -1,103 +1,41 @@
 # Night Fun Drug Bot TG
 
-[![CI](https://github.com/EnoTiK11m/night_fun_drug_bot_tg/actions/workflows/ci.yml/badge.svg)](https://github.com/EnoTiK11m/night_fun_drug_bot_tg/actions/workflows/ci.yml)
-[![Python 3.11](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![ENG](https://img.shields.io/badge/lang-ENG-0078D4?logo=googletranslate&logoColor=white)](README.en.md)
+![Night Fun Drug Bot TG](assets/branding/banner.svg)
 
-Telegram-бот для поиска, просмотра и организации медиа из [Rule34](https://rule34.xxx/) по тегам.
-Одиночная выдача и галереи объединены с личной библиотекой, фильтрами и подписками.
-Простой режим интерфейса оставляет основные действия, расширенный открывает дополнительные инструменты.
+[![CI](https://github.com/EnoTiK11m/night_fun_drug_bot_tg/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/EnoTiK11m/night_fun_drug_bot_tg/actions/workflows/ci.yml)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![English](https://img.shields.io/badge/lang-EN-7864b8.svg)](README.en.md)
+
+**Самостоятельно развёртываемый Telegram-бот для поиска и организации медиа через Rule34 API.** Личная библиотека, гибкие фильтры, подборки и подписки в одном интерфейсе. Простым режимом удобно пользоваться каждый день, расширенный даёт больше контроля.
+
+[Возможности](#возможности) · [Быстрый старт](#быстрый-старт) · [Обновление](#обновление) · [Документация](#документация)
 
 > [!WARNING]
-> Только для совершеннолетних пользователей (18+). Контент поступает из стороннего сервиса и не хранится в репозитории.
-> Встроенной проверки возраста нет; оператор отвечает за ограничение доступа и соблюдение применимых правил.
+> Только для совершеннолетних (18+). Контент поступает от стороннего сервиса и не входит в репозиторий. Встроенной проверки возраста нет: оператор отвечает за ограничение доступа и соблюдение применимых правил.
 
 ## Возможности
 
-- Поиск по тегам и ID, случайные посты, галереи до 10 элементов.
-- Фильтры, сортировка, выбор качества и исключение просмотренных постов.
-- Избранное, коллекции, заметки, «Посмотреть позже» и ZIP-экспорт.
-- Чёрный список, автодополнение, сохранённые запросы и рекомендации по избранному.
-- Подписки с индивидуальными фильтрами, паузой, дайджестом и защитой от повторной доставки.
-- Резервные media URL, скачивание и загрузка файла, доставка ссылки при недоступном медиа.
-- Общие лимитеры Rule34 и Telegram, circuit breaker для Rule34 HTTP 403.
-- Административная диагностика, heartbeat и Observability v2.
+| Раздел | Что умеет бот |
+| --- | --- |
+| Поиск | По тегам и ID, случайные посты, галереи до 10 элементов, история и сохранённые запросы |
+| Библиотека | Избранное, коллекции, заметки, «Посмотреть позже», ZIP-экспорт |
+| Персонализация | Чёрный список, сортировка, фильтры, качество медиа, рекомендации, скрытие просмотренного |
+| Подписки | Индивидуальные фильтры, предпросмотр, пауза, дайджест и дедупликация |
+| Надёжность | Ограничение запросов, обработка RetryAfter, временных сбоев API и альтернативных путей доставки |
+| Администрирование | Диагностика, heartbeat, состояние SQLite, резервные копии и управление обновлениями |
 
-Подробности интерфейса и функций: [справочник команд](docs/COMMANDS.md).
+## Быстрый старт
 
-## Быстрый запуск
-
-Нужен Python 3.11+. Версии зависимостей закреплены в [requirements.txt](requirements.txt).
-
-### 1. Получите проект
+**Требования:** Python 3.11+ или Docker Compose, собственные учётные данные Telegram и Rule34 API. Зависимости закреплены в [requirements.txt](requirements.txt).
 
 ```bash
 git clone https://github.com/EnoTiK11m/night_fun_drug_bot_tg.git
 cd night_fun_drug_bot_tg
 ```
 
-### 2. Подготовьте окружение
-
-Windows PowerShell:
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-Copy-Item .env.example .env
-```
-
-Linux/macOS:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-cp .env.example .env
-```
-
-### 3. Заполните `.env` и запустите бот
-
-После настройки переменных ниже:
-
-```bash
-python -m app.main
-```
-
-SQLite-база и таблицы создаются автоматически при первом запуске.
-На одну базу должен работать один процесс бота.
-
-### Windows launcher
-
-Watchdog использует Python из `.venv`, если окружение существует:
-
-```powershell
-.\rule34.bat
-```
-
-Для одного запуска без автоматического перезапуска:
-
-```powershell
-.\rule34.bat once
-```
-
-Скрытый запуск, коды завершения и логи: [Production](docs/PRODUCTION.md#windows).
-
-### Docker
-
-После создания `.env`:
-
-```bash
-docker compose up -d --build
-```
-
-База хранится в `./data`, логи — в `./logs`.
-[Развёртывание и обслуживание Docker](docs/PRODUCTION.md#docker).
-
-## Минимальная конфигурация
-
-Три обязательные переменные из [.env.example](.env.example):
+Создайте `.env` из [.env.example](.env.example) (`Copy-Item .env.example .env` в PowerShell, `cp .env.example .env` в Linux/macOS). Укажите три обязательные переменные:
 
 ```env
 BOT_TOKEN=your_telegram_bot_token
@@ -105,65 +43,115 @@ API_USER_ID=your_rule34_api_user_id
 API_KEY=your_rule34_api_key
 ```
 
-Токен Telegram создаётся через [@BotFather](https://t.me/BotFather), данные Rule34 API — в настройках аккаунта сервиса.
-`ADMIN_USER_IDS` необязателен: укажите свои ID для административных команд или оставьте пустым.
-Замените демонстрационное значение администратора в `.env.example` перед запуском.
-По умолчанию личные чаты открыты всем, группы запрещены.
-Все параметры, диапазоны и правила доступа: [Configuration](docs/CONFIGURATION.md).
-`.env`, базы, логи и backups исключены из Git через [.gitignore](.gitignore).
+Токен Telegram выдаёт [@BotFather](https://t.me/BotFather). API-данные задаются в аккаунте сервиса.
 
-## Основные команды
+> [!IMPORTANT]
+> Перед запуском замените демонстрационный `ADMIN_USER_IDS` своим Telegram ID или очистите его. Для закрытого бота заполните `ALLOWED_USER_IDS` разрешёнными ID. При пустых списках личные чаты доступны всем; группы по умолчанию отключены. Администраторы и явно разрешённые чаты имеют приоритет. Подробнее: [правила доступа](docs/CONFIGURATION.md#accessadmin).
 
-| Команда | Назначение |
+### Docker
+
+После настройки `.env`:
+
+```bash
+docker compose up -d --build
+docker compose logs -f bot
+```
+
+База и логи сохраняются в `./data` и `./logs`. [Руководство по Docker](docs/PRODUCTION.md#docker).
+
+### Локальный запуск
+
+<details>
+<summary>Windows PowerShell</summary>
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m app.main
+```
+
+Для запуска с автоматическим перезапуском используйте `.\rule34.bat`; для разового запуска — `.\rule34.bat once`. [Windows и скрытый запуск](docs/PRODUCTION.md#windows).
+
+</details>
+
+<details>
+<summary>Linux / macOS</summary>
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m app.main
+```
+
+</details>
+
+SQLite и таблицы создаются при запуске. Используйте один экземпляр бота на базу. Не публикуйте `.env`, базы, логи и резервные копии.
+
+## Интерфейс и команды
+
+| Пользователь | Администратор |
 | --- | --- |
-| `/search <tags>` | Найти пост по тегам |
-| `/random` | Случайный пост |
-| `/gallery <tags>` | Галерея; `random` — случайная |
-| `/subscriptions` | Подписки, пауза и дайджест |
-| `/favorites` | Избранное и библиотека |
-| `/settings` | Интерфейс, фильтры и качество |
-| `/health` | Администратор: DB, задачи, диск и проверка Rule34 API |
-| `/diag`, `/diag errors` | Администратор в личном чате: состояние и последние инциденты |
+| `/start` — главное меню | `/health` — проверка базы, задач, диска и API |
+| `/search`, `/random`, `/gallery` — поиск и подборки | `/diag`, `/diag errors` — состояние и инциденты |
+| `/favorites`, `/collections`, `/later` — библиотека | `/version` — текущая версия |
+| `/subscriptions`, `/settings` — подписки и настройки | `/update_check`, `/update`, `/restart` — обслуживание |
 
-Все команды, права и действия меню: [Commands](docs/COMMANDS.md).
+Команды `/diag`, `/version`, `/update_check` и `/update` доступны администратору только в личном чате. Полный [справочник команд и меню](docs/COMMANDS.md).
 
-## Надёжность и диагностика
+## Обновление
 
-SQLite работает с WAL; межпроцессный lock защищает базу от второго экземпляра.
-Rule34 limiter учитывает физические запросы и повторы, а HTTP 403 открывает общий circuit breaker.
-Telegram limiter соблюдает полный `RetryAfter`.
-Подписки продлевают claims и проверяют дедупликацию между подписками пользователя.
+| Режим | Как работает |
+| --- | --- |
+| Локальный Git checkout | `/update` проверяет рабочую копию, создаёт backup, выполняет fast-forward, проверки и корректную остановку для перезапуска |
+| Обычный Docker Compose | Резервное копирование, обновление исходников и пересборка вручную |
+| Docker с host updater | Серверный systemd-сервис проверяет main, собирает новый образ, проверяет его, создаёт проверяемый backup и откатывает образ при неудачном запуске |
 
-Observability v2 связывает операции и попытки, показывает восстановление, DB-фазы и состояние writer.
-Дополнительный trace `logs/logic_trace.jsonl` выключен по умолчанию; `/diag` доступен и без него.
-[Диагностика и ограничения наблюдений](docs/observability.md).
+На настроенном хосте таймер проверяет обновления каждые 15 минут. С установленным `.path`-наблюдателем команда `/update` также запускает проверку по запросу, без ожидания таймера. Это отдельная настройка хоста, не часть стандартного Compose-примера; требуется настроенный сервис резервного копирования.
+
+[Подключение автообновления и диагностика](docs/AUTO_UPDATE.md) · [Локальное и ручное обновление](docs/PRODUCTION.md#обновление)
+
+## Архитектура и надёжность
+
+```mermaid
+flowchart LR
+    TG[Telegram] --> UI[Handlers and delivery]
+    UI --> S[Search and library services]
+    S --> API[External API client]
+    S --> DB[(SQLite)]
+    SUB[Subscription worker] --> API
+    SUB --> DB
+    UI --> OBS[Health and logs]
+    SUB --> OBS
+```
+
+- SQLite WAL и межпроцессная блокировка защищают от одновременного запуска двух экземпляров на одной базе.
+- Общие лимитеры учитывают повторные запросы; HTTP 403 у внешнего API обрабатывается общим circuit breaker.
+- Дедупликация подписок и резервирование доставки снижают риск повторных отправок.
+- Observability v2 предоставляет heartbeat, связанное логирование и локальную диагностику. Расширенный trace выключен по умолчанию.
 
 ## Документация
 
-| Раздел | Документ |
+| Руководство | Содержание |
 | --- | --- |
-| Переменные окружения и доступ | [Configuration](docs/CONFIGURATION.md) |
-| Команды, интерфейс и функции | [Commands](docs/COMMANDS.md) |
-| Windows, Docker, backups и восстановление | [Production](docs/PRODUCTION.md) · [English](docs/PRODUCTION.en.md) |
-| Trace, heartbeat, `/diag` и ошибки | [Observability](docs/observability.md) |
-| Компоненты и контракты | [Architecture](docs/ARCHITECTURE.md) |
-| Проверки, CI и contribution flow | [Development](docs/DEVELOPMENT.md) |
+| [Configuration](docs/CONFIGURATION.md) | ENV, права доступа и ограничения |
+| [Commands](docs/COMMANDS.md) | Команды, интерфейс и меню |
+| [Production](docs/PRODUCTION.md) · [EN](docs/PRODUCTION.en.md) | Развёртывание, backup, обслуживание |
+| [Auto-update](docs/AUTO_UPDATE.md) | systemd, обновление по запросу, откат |
+| [Observability](docs/observability.md) | Диагностика, heartbeat, ошибки |
+| [Architecture](docs/ARCHITECTURE.md) | Компоненты и контракты |
+| [Development](docs/DEVELOPMENT.md) | Локальные проверки, CI, вклад в проект |
 
-Эксплуатационные ограничения, GIF, ZIP и семантика дайджеста: [Production](docs/PRODUCTION.md#ограничения).
-
-## Разработка
-
-Из корня проекта с установленными зависимостями:
+## Проверки
 
 ```bash
+python -m pip check
 python -m compileall -q app bot.py scripts tests
 python scripts/check_imports.py
 python tests/run_isolated_suite.py
 ```
 
-CI выполняет эти проверки и `python -m pip check`.
-Подготовка окружения, изоляция тестов и участие в разработке: [Development](docs/DEVELOPMENT.md).
+Тестовый runner использует изолированную временную SQLite-базу. GitHub Actions выполняет проверки на Python 3.11 при push и pull request. Актуальный результат доступен в [CI](https://github.com/EnoTiK11m/night_fun_drug_bot_tg/actions/workflows/ci.yml).
 
-## License
-
-MIT — [LICENSE](LICENSE). Автор: [EnoTiK11m](https://github.com/EnoTiK11m).
+MIT · [LICENSE](LICENSE) · [EnoTiK11m](https://github.com/EnoTiK11m)

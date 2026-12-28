@@ -120,6 +120,8 @@ Boolean принимает `1/true/yes/y/on` или `0/false/no/n/off` без у
 | `GIT_UPDATE_REMOTE` | нет | `origin` | Пустое → origin; updater проверяет безопасное имя remote | Фиксированный Git remote для админского обновления |
 | `GIT_UPDATE_BRANCH` | нет | `main` | Пустое → main; updater проверяет безопасное имя ветки | Фиксированная ветка для админского обновления |
 
+Настройки Git выше относятся прежде всего к локальному checkout. В настроенном Docker-развёртывании `/update` записывает фиксированный запрос хосту, а host updater получает `main`. При наличии deployment state `/update_check` сравнивает записанный commit с настроенной веткой через GitHub API. См. [Auto-update](AUTO_UPDATE.md).
+
 ## Translations
 
 | Переменная | Required | Default | Range / validation | Назначение |

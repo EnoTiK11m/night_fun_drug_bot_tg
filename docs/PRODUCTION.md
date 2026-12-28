@@ -106,6 +106,8 @@ python scripts/backup_sqlite.py --db data/bot_data.db --output-dir backups
 
 ## Обновление
 
+### Локальный Git checkout
+
 В личном чате администратор может использовать:
 
 - `/version`: commit, branch, date и локальные изменения.
@@ -119,10 +121,13 @@ Remote/branch берутся только из ENV; shell-аргументы и�
 Без watchdog/restart policy exit `42` не создаёт новый процесс; `once` также не возобновляется.
 Ожидание административного shutdown-уведомления ограничено, чтобы Telegram cooldown
 не блокировал запрос остановки навсегда.
-В стандартном Docker image Git не установлен, а `.git` исключён из build context:
-Telegram updater там не заменяет rebuild/redeploy.
-Для ручного обновления сделайте backup, остановите bot, обновите checkout и dependencies,
-выполните [проверки](DEVELOPMENT.md#локальные-проверки) и снова запустите launcher.
+### Docker и host updater
+
+В стандартном Docker-образе нет Git и `.git`. Команда `/update` записывает запрос в `logs/update-request`, но сама не пересобирает контейнер.
+Для обычного Compose обновление выполняет оператор: резервная копия, обновление исходников и пересборка.
+
+Для server deployment предусмотрен отдельный [host updater](AUTO_UPDATE.md) с systemd. Он проверяет main каждые 15 минут; после подключения `.path` запускается также по запросу `/update`. Перед переключением образа выполняются сборка, compile/import checks и проверяемый backup; при неудачном старте предпринимается откат образа. Нужен настроенный compose-сервис `backup`, которого нет в базовом примере.
+При наличии `logs/deployed_commit.json` команда `/version` читает развёрнутый commit, а `/update_check` сравнивает его с GitHub API. Запись запроса не является подтверждением успешного обновления. Проверяйте `/version` и журнал systemd.
 
 ## Логи и архивирование
 

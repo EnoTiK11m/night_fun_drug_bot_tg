@@ -93,6 +93,8 @@ backup, and start one instance. Do not mix restored DB files with old WAL/SHM.
 
 ## Updates
 
+### Local Git checkout
+
 Private administrator commands:
 
 - `/version`: commit, branch, date, and local changes.
@@ -105,9 +107,12 @@ Concurrent updates are rejected. There is no automatic rollback: failure after
 pull can leave disk code updated. Review the failure stage and backup before restarting.
 Exit `42` requires a watchdog/restart policy; `once` does not restart.
 Shutdown notification waiting is bounded so a Telegram cooldown cannot indefinitely block the request.
-The standard Docker image has no Git and excludes `.git`; rebuild/redeploy instead of using its Telegram updater.
-For manual updates, back up, stop, update code/dependencies, run
-[checks](DEVELOPMENT.md#локальные-проверки), and start the chosen launcher.
+### Docker and host updater
+
+The standard Docker image has no Git and excludes `.git`. The `/update` command writes a request into `logs/update-request`; it does not rebuild the container itself. For standard Compose, an operator backs up, updates the source and rebuilds manually.
+
+A separate [host updater](AUTO_UPDATE.md) supports systemd deployments. It checks main every 15 minutes; enabling the `.path` watcher also triggers the service on `/update`. The updater builds and preflights a candidate, creates a verified backup before replacement, and attempts image rollback on failed startup. It requires a configured `backup` Compose service that is not included in the standard example.
+With `logs/deployed_commit.json` present, `/version` reads the deployed commit and `/update_check` compares it with the GitHub API. A recorded request is not a successful deployment confirmation; inspect `/version` and the systemd journal.
 
 ## Logs and Archives
 

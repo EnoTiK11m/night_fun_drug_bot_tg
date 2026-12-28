@@ -1,103 +1,41 @@
 # Night Fun Drug Bot TG
 
-[![CI](https://github.com/EnoTiK11m/night_fun_drug_bot_tg/actions/workflows/ci.yml/badge.svg)](https://github.com/EnoTiK11m/night_fun_drug_bot_tg/actions/workflows/ci.yml)
-[![Python 3.11](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![RU](https://img.shields.io/badge/lang-RU-0078D4?logo=googletranslate&logoColor=white)](README.md)
+![Night Fun Drug Bot TG](assets/branding/banner.svg)
 
-A Telegram bot for finding, viewing, and organizing media from [Rule34](https://rule34.xxx/) by tags.
-Single posts and galleries share a personal library, filters, and subscriptions.
-Simple interface mode keeps primary actions visible; advanced mode exposes more tools.
+[![CI](https://github.com/EnoTiK11m/night_fun_drug_bot_tg/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/EnoTiK11m/night_fun_drug_bot_tg/actions/workflows/ci.yml)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Русский](https://img.shields.io/badge/lang-RU-7864b8.svg)](README.md)
+
+**A self-hosted Telegram bot for finding and organizing media through the Rule34 API.** A personal library, flexible filters, galleries and subscriptions in one interface. Simple mode keeps everyday actions accessible; advanced mode offers more control.
+
+[Features](#features) · [Quick start](#quick-start) · [Updates](#updates) · [Documentation](#documentation)
 
 > [!WARNING]
-> Adults only (18+). Content comes from an external service and is not stored in this repository.
-> There is no built-in age verification. Operators are responsible for access restrictions and applicable rules.
+> Adults only (18+). Content is provided by an external service and is not included in this repository. There is no built-in age verification: the operator is responsible for access restrictions and applicable rules.
 
 ## Features
 
-- Tag and post-ID search, random posts, galleries of up to 10 items.
-- Filters, sorting, media quality selection, and exclusion of viewed posts.
-- Favorites, collections, notes, read-later queue, and ZIP export.
-- Blacklist, autocomplete, saved queries, and recommendations based on favorites.
-- Subscriptions with individual filters, pauses, digests, and delivery deduplication.
-- Alternative media URLs, local download/upload, and link delivery when media is unavailable.
-- Shared Rule34 and Telegram limiters, plus a Rule34 HTTP 403 circuit breaker.
-- Administrator diagnostics, heartbeat, and Observability v2.
+| Area | Capabilities |
+| --- | --- |
+| Search | Tags, post IDs, random posts, galleries of up to 10 items, history and saved queries |
+| Library | Favorites, collections, notes, view-later queue and ZIP export |
+| Personalization | Blacklist, sorting, filters, media quality, recommendations and viewed-post exclusion |
+| Subscriptions | Individual filters, previews, pause, digest and deduplication |
+| Reliability | Request limits, RetryAfter, temporary API failures and alternate delivery paths |
+| Administration | Diagnostics, heartbeat, SQLite health, backups and update management |
 
-See the [command and feature reference](docs/COMMANDS.md) for interface details.
+## Quick start
 
-## Quick Start
-
-Python 3.11+ is required. Dependencies are pinned in [requirements.txt](requirements.txt).
-
-### 1. Get the project
+**Requirements:** Python 3.11+ or Docker Compose, and your own Telegram and Rule34 API credentials. Dependencies are pinned in [requirements.txt](requirements.txt).
 
 ```bash
 git clone https://github.com/EnoTiK11m/night_fun_drug_bot_tg.git
 cd night_fun_drug_bot_tg
 ```
 
-### 2. Prepare the environment
-
-Windows PowerShell:
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-Copy-Item .env.example .env
-```
-
-Linux/macOS:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-cp .env.example .env
-```
-
-### 3. Fill in `.env` and start the bot
-
-After configuring the variables below:
-
-```bash
-python -m app.main
-```
-
-The SQLite database and tables are created automatically on first run.
-Run one bot process per database.
-
-### Windows Launcher
-
-The watchdog uses Python from `.venv` when available:
-
-```powershell
-.\rule34.bat
-```
-
-For a single run without automatic restart:
-
-```powershell
-.\rule34.bat once
-```
-
-Hidden startup, exit codes, and logs: [Production](docs/PRODUCTION.en.md#windows).
-
-### Docker
-
-After creating `.env`:
-
-```bash
-docker compose up -d --build
-```
-
-The database is stored in `./data`, logs in `./logs`.
-[Docker deployment and maintenance](docs/PRODUCTION.en.md#docker).
-
-## Minimal Configuration
-
-Three required variables from [.env.example](.env.example):
+Create `.env` from [.env.example](.env.example) (`Copy-Item .env.example .env` in PowerShell, `cp .env.example .env` on Linux/macOS). Fill in the three required variables:
 
 ```env
 BOT_TOKEN=your_telegram_bot_token
@@ -105,66 +43,117 @@ API_USER_ID=your_rule34_api_user_id
 API_KEY=your_rule34_api_key
 ```
 
-Create the Telegram token through [@BotFather](https://t.me/BotFather); Rule34 API credentials are in the service account settings.
-`ADMIN_USER_IDS` is optional: set your IDs to enable administrator commands or leave it empty.
-Replace the demonstration administrator value from `.env.example` before starting.
-Private chats are open to everyone by default; groups are disabled.
-All settings, validation, and access rules: [Configuration](docs/CONFIGURATION.md).
-`.env`, databases, logs, and backups are excluded by [.gitignore](.gitignore).
+Use [@BotFather](https://t.me/BotFather) for the Telegram token and the external service account settings for API credentials.
 
-## Main Commands
+> [!IMPORTANT]
+> Replace the sample `ADMIN_USER_IDS` with your own Telegram ID or clear it before launching. For a restricted bot, populate `ALLOWED_USER_IDS` with approved user IDs. Empty lists leave private chats open to everyone; groups are disabled by default. Administrators and explicitly allowed chats take precedence. See [access rules](docs/CONFIGURATION.md#accessadmin).
 
-| Command | Purpose |
+### Docker
+
+After configuring `.env`:
+
+```bash
+docker compose up -d --build
+docker compose logs -f bot
+```
+
+The database and logs persist in `./data` and `./logs`. [Docker runbook](docs/PRODUCTION.en.md#docker).
+
+### Local installation
+
+<details>
+<summary>Windows PowerShell</summary>
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m app.main
+```
+
+Use `.\rule34.bat` for watchdog restarts or `.\rule34.bat once` for a single run. [Windows and hidden startup](docs/PRODUCTION.en.md#windows).
+
+</details>
+
+<details>
+<summary>Linux / macOS</summary>
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m app.main
+```
+
+</details>
+
+SQLite and its tables are created at startup. Run one bot instance per database. Keep `.env`, databases, logs and backups private.
+
+## Interface and commands
+
+| User | Administrator |
 | --- | --- |
-| `/search <tags>` | Find a post by tags |
-| `/random` | Random post |
-| `/gallery <tags>` | Gallery; `random` selects a random gallery |
-| `/subscriptions` | Subscriptions, pauses, and digests |
-| `/favorites` | Favorites and library |
-| `/settings` | Interface, filters, and quality |
-| `/health` | Administrator: DB, tasks, disk, and a Rule34 API check |
-| `/diag`, `/diag errors` | Private administrator chat: local state and recent incidents |
+| `/start` — main menu | `/health` — check database, jobs, disk and API |
+| `/search`, `/random`, `/gallery` — discovery | `/diag`, `/diag errors` — health and incidents |
+| `/favorites`, `/collections`, `/later` — library | `/version` — current revision |
+| `/subscriptions`, `/settings` — subscriptions and preferences | `/update_check`, `/update`, `/restart` — maintenance |
 
-All commands, permissions, and menu actions: [Commands](docs/COMMANDS.md).
+Some administrator commands require a private chat. See the [complete command and permission reference](docs/COMMANDS.md).
 
-## Reliability and Diagnostics
+## Updates
 
-SQLite uses WAL; a process lock protects the database from a second instance.
-The Rule34 limiter counts physical requests and retries; HTTP 403 opens a shared circuit breaker.
-The Telegram limiter respects the full `RetryAfter` value.
-Subscriptions renew claims and check delivery deduplication across each user's subscriptions.
+| Mode | Behavior |
+| --- | --- |
+| Local Git checkout | `/update` checks the worktree, backs up the database, fast-forwards and performs checks before graceful shutdown for restart |
+| Standard Docker Compose | Manually back up, update the source and rebuild |
+| Docker with host updater | A host-side systemd service checks main, builds and preflights a candidate, creates a verified backup and rolls back the image if startup fails |
 
-Observability v2 correlates operations and attempts, recovery, DB phases, and writer health.
-Optional tracing to `logs/logic_trace.jsonl` is disabled by default; `/diag` also works without tracing.
-[Diagnostics and observation limits](docs/observability.md).
+On a configured host, the timer checks every 15 minutes. Installing the `.path` watcher lets `/update` trigger a check immediately instead of waiting for the timer. This is a separate host setup, not part of the standard Compose example; it requires a configured backup service.
+
+[Host auto-update and diagnostics](docs/AUTO_UPDATE.md) · [Local and manual updates](docs/PRODUCTION.en.md#updates)
+
+## Architecture and reliability
+
+```mermaid
+flowchart LR
+    TG[Telegram] --> UI[Handlers and delivery]
+    UI --> S[Search and library services]
+    S --> API[External API client]
+    S --> DB[(SQLite)]
+    SUB[Subscription worker] --> API
+    SUB --> DB
+    UI --> OBS[Health and logs]
+    SUB --> OBS
+```
+
+- SQLite WAL and an interprocess lock protect against running two bot instances on the same database.
+- Shared limiters account for retries; a shared circuit breaker handles external API HTTP 403.
+- Subscription deduplication and delivery safeguards reduce repeated deliveries.
+- Observability v2 provides heartbeat, correlated logs and local diagnostics. Extended tracing is opt-in.
 
 ## Documentation
 
-| Topic | Document |
+| Guide | Content |
 | --- | --- |
-| Environment and access | [Configuration](docs/CONFIGURATION.md) |
-| Commands, interface, and features | [Commands](docs/COMMANDS.md) |
-| Windows, Docker, backups, and recovery | [Production](docs/PRODUCTION.en.md) · [Русский](docs/PRODUCTION.md) |
-| Trace, heartbeat, `/diag`, and errors | [Observability](docs/observability.md) |
-| Components and contracts | [Architecture](docs/ARCHITECTURE.md) |
-| Checks, CI, and contributions | [Development](docs/DEVELOPMENT.md) |
+| [Configuration](docs/CONFIGURATION.md) | Environment, access and constraints |
+| [Commands](docs/COMMANDS.md) | Commands and menus |
+| [Production](docs/PRODUCTION.en.md) · [RU](docs/PRODUCTION.md) | Deployment, backups and maintenance |
+| [Auto-update](docs/AUTO_UPDATE.md) | systemd, on-demand updates and rollback |
+| [Observability](docs/observability.md) | Diagnostics, heartbeat and errors |
+| [Architecture](docs/ARCHITECTURE.md) | Components and contracts |
+| [Development](docs/DEVELOPMENT.md) | Local checks, CI and contributions |
 
-The detailed references are in Russian; the production runbook is available in both languages.
-Operational limits, GIFs, ZIPs, and digest semantics: [Production](docs/PRODUCTION.en.md#limitations).
+Most detailed references are in Russian; the production runbook is bilingual.
 
-## Development
-
-From the project root with dependencies installed:
+## Checks
 
 ```bash
+python -m pip check
 python -m compileall -q app bot.py scripts tests
 python scripts/check_imports.py
 python tests/run_isolated_suite.py
 ```
 
-CI runs these checks and `python -m pip check`.
-Environment setup, isolated tests, and contribution flow: [Development](docs/DEVELOPMENT.md).
+The test runner uses an isolated temporary SQLite database. GitHub Actions runs checks on Python 3.11 for pushes and pull requests. See [CI](https://github.com/EnoTiK11m/night_fun_drug_bot_tg/actions/workflows/ci.yml) for the current result.
 
-## License
-
-MIT — [LICENSE](LICENSE). Author: [EnoTiK11m](https://github.com/EnoTiK11m).
+MIT · [LICENSE](LICENSE) · [EnoTiK11m](https://github.com/EnoTiK11m)

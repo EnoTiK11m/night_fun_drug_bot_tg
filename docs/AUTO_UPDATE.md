@@ -1,9 +1,9 @@
 # Host auto-update (Docker deployment)
 
-On LXC 122 the private admin command `/update` writes a fixed request to
+On a configured Docker host, the private admin command `/update` writes a fixed request to
 `logs/update-request`. The host always fetches main and ignores file contents.
 The timer checks every 15 minutes even without a request. To also trigger the
-service immediately, install the optional watcher from this repository once:
+service immediately, install the optional watcher from this repository once. Run the following from the root of a source checkout containing `deploy/` (not from the home directory):
 
 ```sh
 sudo install -m 644 deploy/night-fun-drug-bot-update.path /etc/systemd/system/
@@ -16,7 +16,9 @@ host; authenticate `gh` for an account allowed to create Issues in
 `EnoTiK11m/night_fun_drug_bot_tg`. The service reads that account's
 `/home/codex/.config/gh` configuration. Keep it private.
 
-Install from this repository on the LXC:
+The standard `docker-compose.yml` runs only the bot. This host updater assumes a deployment-specific Compose configuration with both `bot` and `backup` services and persistent data/logs. It must be installed and operated by the host administrator.
+
+Install from a source checkout on the host (the target project directory must exist):
 
 ```sh
 sudo install -m 755 scripts/host_update.py /opt/night_fun_drug_bot/scripts/host_update.py
@@ -37,10 +39,10 @@ and rollback result. If GitHub is unavailable, it keeps the report in
 
 Inspect a run with `sudo journalctl -u night-fun-drug-bot-update.service -n 100`.
 Run once with `sudo systemctl start night-fun-drug-bot-update.service`.
-The current deployed revision is recorded in `logs/deployed_commit.json`.
+Confirm the watcher with `systemctl status night-fun-drug-bot-update.path`.
+The current deployed revision is recorded in `logs/deployed_commit.json` and exposed by `/version`. An accepted Telegram request is not a successful deployment confirmation.
 
-Concurrent runs share a nonblocking lock. The build requires at least 2 GiB
-free on the project and Docker filesystems. On subsequent deployments the
+Concurrent runs share a nonblocking lock. The updater contains a 2 GiB minimum-free-space check for the project and Docker filesystems. In the current source, its `check_space()` call is temporarily commented out; it does not enforce that threshold. Check available space before deployment; older installed scripts may still enforce the guard. Keeping sufficient space for building and backup remains necessary. On subsequent deployments the
 updated host script allows 60 seconds to stop and watches for restarts for
 three minutes after the first health check. Successful rollback quarantines
 the failed SHA in `.failed-candidate`. A different SHA can deploy normally.
