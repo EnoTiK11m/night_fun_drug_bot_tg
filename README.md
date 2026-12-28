@@ -1,6 +1,6 @@
 # Night Fun Drug Bot TG
 
-![Русский — active](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-7864B8?style=for-the-badge) [![English](https://img.shields.io/badge/English-343442?style=for-the-badge)](README.en.md)
+![Русский — текущий язык](assets/branding/lang-ru-active.svg) [![English](assets/branding/lang-en.svg)](README.en.md)
 
 ![Night Fun Drug Bot TG](assets/branding/banner.svg)
 
