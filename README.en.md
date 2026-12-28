@@ -1,12 +1,13 @@
 # Night Fun Drug Bot TG
 
+[![Русский](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-343442?style=for-the-badge)](README.md) ![English — active](https://img.shields.io/badge/English-7864B8?style=for-the-badge)
+
 ![Night Fun Drug Bot TG](assets/branding/banner.svg)
 
 [![CI](https://github.com/EnoTiK11m/night_fun_drug_bot_tg/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/EnoTiK11m/night_fun_drug_bot_tg/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Русский](https://img.shields.io/badge/lang-RU-7864b8.svg)](README.md)
 
 **A self-hosted Telegram bot for finding and organizing media through the Rule34 API.** A personal library, flexible filters, galleries and subscriptions in one interface. Simple mode keeps everyday actions accessible; advanced mode offers more control.
 

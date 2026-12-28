@@ -1,12 +1,13 @@
 # Night Fun Drug Bot TG
 
+![Русский — active](https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-7864B8?style=for-the-badge) [![English](https://img.shields.io/badge/English-343442?style=for-the-badge)](README.en.md)
+
 ![Night Fun Drug Bot TG](assets/branding/banner.svg)
 
 [![CI](https://github.com/EnoTiK11m/night_fun_drug_bot_tg/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/EnoTiK11m/night_fun_drug_bot_tg/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![English](https://img.shields.io/badge/lang-EN-7864b8.svg)](README.en.md)
 
 **Самостоятельно развёртываемый Telegram-бот для поиска и организации медиа через Rule34 API.** Личная библиотека, гибкие фильтры, подборки и подписки в одном интерфейсе. Простым режимом удобно пользоваться каждый день, расширенный даёт больше контроля.
 
