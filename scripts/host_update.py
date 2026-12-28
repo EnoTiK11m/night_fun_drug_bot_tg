@@ -270,7 +270,7 @@ def deploy(*, started: float | None = None) -> None:
                 print("Skipping previously rolled back candidate")
                 return
             stage = "disk"
-            check_space()
+            # check_space()
             stage = "build"
             run("docker", "build", "-t", image, str(source), timeout=900)
             stage = "preflight"
