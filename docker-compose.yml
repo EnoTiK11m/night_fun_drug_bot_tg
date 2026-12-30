@@ -9,3 +9,21 @@ services:
       - ./data:/app/data
       - ./logs:/app/logs
     restart: unless-stopped
+    logging: &bounded_logs
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  backup:
+    build: .
+    environment:
+      DB_PATH: /app/data/bot_data.db
+    command: ["python", "scripts/backup_sqlite.py", "--output-dir", "/app/backups", "--verify-restore", "--keep", "7", "--interval-seconds", "86400"]
+    volumes:
+      - ./data:/app/data
+      - ./backups/automatic:/app/backups
+    depends_on:
+      - bot
+    restart: unless-stopped
+    logging: *bounded_logs

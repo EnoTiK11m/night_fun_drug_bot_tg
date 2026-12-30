@@ -45,9 +45,11 @@ class RecoveryTests(unittest.TestCase):
             deploy.assert_called_once()
 
     def test_low_disk(self):
-        with patch.object(host, "run", return_value="/docker"), patch.object(host.shutil, "disk_usage") as usage:
+        with patch.dict(os.environ, {"NIGHT_BOT_MIN_FREE_MIB": "512"}), \
+                patch.object(host, "run", return_value=str(self.root)), \
+                patch.object(host.shutil, "disk_usage") as usage:
             usage.return_value.free = 1024
-            with self.assertRaisesRegex(RuntimeError, "GiB"):
+            with self.assertRaisesRegex(RuntimeError, "MiB free"):
                 host.check_space()
 
     def test_retire_only_unused_candidate(self):

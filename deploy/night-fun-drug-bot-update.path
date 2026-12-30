@@ -2,7 +2,7 @@
 Description=Watch for Telegram admin update requests
 
 [Path]
-PathChanged=/opt/night_fun_drug_bot/logs/update-request
+PathExists=/opt/night_fun_drug_bot/logs/update-request
 Unit=night-fun-drug-bot-update.service
 
 [Install]

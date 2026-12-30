@@ -57,6 +57,7 @@ from app.config import (
     DB_PATH,
     INSTANCE_LOCK_RETRY_INTERVAL_SECONDS,
     INSTANCE_LOCK_WAIT_SECONDS,
+    LOG_LEVEL,
     SEARCH_COOLDOWN_SECONDS,
     SUBSCRIPTION_CHECK_INTERVAL_SECONDS,
     SUBSCRIPTION_MIN_INTERVAL_SECONDS,
@@ -340,6 +341,7 @@ class ExactLevelFilter(logging.Filter):
 
 def configure_logging():
     configure_trace()
+    minimum_level = getattr(logging, LOG_LEVEL)
     os.makedirs("logs", exist_ok=True)
     formatter = RedactingFormatter(
         "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
@@ -363,18 +365,18 @@ def configure_logging():
             encoding="utf-8",
         )
 
-    info_handler.setLevel(logging.INFO)
+    info_handler.setLevel(max(logging.INFO, minimum_level))
     info_handler.addFilter(ExactLevelFilter(logging.INFO))
-    warning_handler.setLevel(logging.WARNING)
+    warning_handler.setLevel(max(logging.WARNING, minimum_level))
     warning_handler.addFilter(ExactLevelFilter(logging.WARNING))
-    error_handler.setLevel(logging.ERROR)
+    error_handler.setLevel(max(logging.ERROR, minimum_level))
 
     handlers = [info_handler, warning_handler, error_handler]
     # Avoid duplicating all application logs into the launcher's redirected
     # stderr file. An interactive terminal still gets normal console output.
     if sys.stderr.isatty():
         console_handler = logging.StreamHandler()
-        console_handler.setLevel(logging.INFO)
+        console_handler.setLevel(minimum_level)
         handlers.append(console_handler)
     for handler in handlers:
         handler.setFormatter(formatter)
@@ -382,7 +384,7 @@ def configure_logging():
 
     root_logger = logging.getLogger()
     root_logger.handlers.clear()
-    root_logger.setLevel(logging.INFO)
+    root_logger.setLevel(minimum_level)
     for handler in handlers:
         root_logger.addHandler(handler)
 
@@ -4098,16 +4100,24 @@ async def update_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await _reject_non_private_admin(update):
         return
     if docker_runtime() or DEPLOYED_COMMIT_PATH.is_file():
+        request = DEPLOYED_COMMIT_PATH.with_name("update-request")
+        status = request.with_name("update-status.json")
         try:
-            request = DEPLOYED_COMMIT_PATH.with_name("update-request")
-            with request.open("w", encoding="ascii") as stream:
+            if status.is_file() and time.time() - status.stat().st_mtime < 21 * 60:
+                if json.loads(status.read_text(encoding="utf-8")).get("status") == "running":
+                    await update.message.reply_text("⏳ Обновление выполняется. Статус: /update_status.")
+                    return
+            with request.open("x", encoding="ascii") as stream:
                 stream.write("main")
-        except OSError:
+        except FileExistsError:
+            await update.message.reply_text("Запрос уже принят. Статус: /update_status.")
+            return
+        except (OSError, ValueError):
             await update.message.reply_text("Не удалось записать запрос. Сервер проверяет обновления каждые 15 минут.")
             return
         await update.message.reply_text(
             "🐳 Запрос записан. Если запуск по запросу отключён, сработает таймер (каждые 15 минут). "
-            "Проверить результат — /version."
+            "Проверить результат — /update_status."
         )
         return
     if update_operation_lock.locked():
@@ -4176,6 +4186,27 @@ async def update_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             admin_id,
             time.monotonic() - started,
         )
+
+
+async def update_status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await _reject_non_private_admin(update):
+        return
+    status = DEPLOYED_COMMIT_PATH.with_name("update-status.json")
+    try:
+        if status.with_name("update-request").is_file():
+            message = "Запрос принят и ждёт запуска."
+        else:
+            result = json.loads(status.read_text(encoding="utf-8")).get("status")
+            message = {
+                "running": "Обновление выполняется." if time.time() - status.stat().st_mtime < 21 * 60
+                else "Обновлятор не сообщил результат. Проверьте журнал сервиса.",
+                "success": "Проверка обновления завершена. Текущая версия: /version.",
+                "rollback": "Новая версия не прошла проверку. Предыдущий образ восстановлен.",
+                "failed": "Обновление завершилось ошибкой. Проверьте журнал сервиса.",
+            }.get(result, "Нет результата обновления.")
+    except (OSError, ValueError):
+        message = "Нет результата обновления."
+    await update.message.reply_text(message)
 
 
 async def tags_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4592,6 +4623,7 @@ def build_and_run_application() -> None:
     application.add_handler(CommandHandler("settings", require_access(settings_command)))
     application.add_handler(CommandHandler("restart", require_access(restart_command)))
     application.add_handler(CommandHandler("update", require_access(update_command)))
+    application.add_handler(CommandHandler("update_status", require_access(update_status_command)))
     application.add_handler(CommandHandler("update_check", require_access(update_check_command)))
     application.add_handler(CommandHandler("version", require_access(version_command)))
     application.add_handler(CommandHandler("health", require_access(health_command)))
@@ -4636,6 +4668,8 @@ def run_with_instance_lifecycle(
 
 def main():
     """Запуск бота"""
+    if docker_runtime():
+        Path("/tmp/night-bot-ready").unlink(missing_ok=True)
     configure_logging()
     diagnostic_stage("process_started", pid=os.getpid())
     cache_version(__import__("app.config", fromlist=["PROJECT_ROOT"]).PROJECT_ROOT)

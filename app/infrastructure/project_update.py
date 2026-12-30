@@ -218,6 +218,9 @@ def _status_paths(porcelain: str) -> tuple[str, ...]:
 
 
 async def get_version_info() -> VersionInfo:
+    image_sha = os.environ.get("NIGHT_BOT_IMAGE_SHA", "")
+    if re.fullmatch(r"[a-f0-9]{40}", image_sha):
+        return VersionInfo(image_sha, GIT_UPDATE_BRANCH, "версия образа", False)
     if DEPLOYED_COMMIT_PATH.is_file():
         commit = str(json.loads(DEPLOYED_COMMIT_PATH.read_text(encoding="utf-8"))["commit"])
         if not COMMIT_RE.fullmatch(commit):

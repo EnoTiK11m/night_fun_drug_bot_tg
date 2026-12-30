@@ -134,7 +134,7 @@ class TraceWriter:
         return self.flush_ok
 
     def snapshot(self):
-        return dict(trace_writer_ok=self.accepting and self.last_write_error is None,
+        return dict(enabled=True, trace_writer_ok=self.accepting and self.last_write_error is None,
                     queue_depth=self.queue.qsize(), dropped_events=_dropped, writer_errors=self.errors,
                     malformed_events=self.malformed, last_write_error=self.last_write_error,
                     last_write_at=self.last_write_at, flush_ok=self.flush_ok)

@@ -165,6 +165,21 @@ class DBInstrumentationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(e["db_connections_active"], 0)
         self.assertIn("close_ms", e)
 
+    async def test_context_finalizes_retained_cursors_before_releasing_file(self):
+        async with database.connect_db() as db:
+            cursor = await db.execute("SELECT 1 UNION ALL SELECT 2")
+            self.assertEqual(await cursor.fetchone(), (1,))
+            async with db.execute("SELECT 3") as scoped:
+                self.assertEqual(await scoped.fetchone(), (3,))
+
+        # Windows refuses to delete an open SQLite file. Retain the Python
+        # references deliberately so garbage collection cannot make this pass.
+        Path(self.db_path).unlink()
+        with self.assertRaisesRegex(sqlite3.ProgrammingError, "closed cursor"):
+            cursor._cursor.fetchone()
+        with self.assertRaisesRegex(sqlite3.ProgrammingError, "closed cursor"):
+            scoped._cursor.fetchone()
+
     async def test_cancellation_cleanup(self):
         entered = asyncio.Event()
         async def work():

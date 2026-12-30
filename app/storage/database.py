@@ -173,9 +173,9 @@ async def connect_db(operation=None):
         count("connections", 1)
         phase_started = diagnostic.clock()
         try:
-            await db.execute("PRAGMA journal_mode=WAL")
-            await db.execute("PRAGMA busy_timeout=30000")
-            await db.execute("PRAGMA foreign_keys=ON")
+            for pragma in ("journal_mode=WAL", "busy_timeout=30000", "foreign_keys=ON"):
+                async with db.execute(f"PRAGMA {pragma}"):
+                    pass
         finally:
             diagnostic.record("init", phase_started)
         diagnostic.instrument(db)
@@ -200,7 +200,10 @@ async def connect_db(operation=None):
                 phase_started = diagnostic.clock()
                 close_error = None
                 try:
-                    await db.close()
+                    try:
+                        await diagnostic.close_cursors()
+                    finally:
+                        await db.close()
                 except BaseException as exc:
                     close_error = type(exc).__name__
                     raise

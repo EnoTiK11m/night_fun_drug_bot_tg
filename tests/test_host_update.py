@@ -1,3 +1,4 @@
+import json
 import subprocess
 import tempfile
 import unittest
@@ -8,6 +9,66 @@ from scripts import host_update
 
 
 class HostUpdateTests(unittest.TestCase):
+    def test_disk_guard_checks_temporary_filesystem_and_can_be_disabled(self):
+        project = Path.cwd()
+        docker_root = project / "docker"
+        temporary = project / "temp"
+        total, used = 10 * 1024**3, 0
+        with (
+            patch.dict(host_update.os.environ, {"NIGHT_BOT_MIN_FREE_MIB": "512"}),
+            patch.object(host_update, "PROJECT", project),
+            patch.object(host_update.tempfile, "gettempdir", return_value=str(temporary)),
+            patch.object(host_update, "run", return_value=str(docker_root)),
+            patch.object(host_update.shutil, "disk_usage", side_effect=lambda path:
+                         host_update.shutil._ntuple_diskusage(total, used, (511 if path == temporary else 600) * 1024**2)),
+        ):
+            with self.assertRaisesRegex(RuntimeError, r"temporary filesystem: 511 MiB free, need 512 MiB"):
+                host_update.check_space()
+        with patch.dict(host_update.os.environ), patch.object(host_update, "run") as run:
+            host_update.os.environ.pop("NIGHT_BOT_MIN_FREE_MIB", None)
+            host_update.check_space()
+            host_update.os.environ["NIGHT_BOT_MIN_FREE_MIB"] = "0"
+            host_update.check_space()
+            host_update.os.environ["NIGHT_BOT_MIN_FREE_MIB"] = "-1"
+            with self.assertRaisesRegex(ValueError, "must be non-negative"):
+                host_update.check_space()
+            run.assert_not_called()
+
+    def test_docs_commits_keep_runtime_and_next_update_uses_runtime_base(self):
+        deployed, docs1, docs2, runtime = (letter * 40 for letter in "abcd")
+        image = f"night-fun-drug-bot:candidate-{deployed[:12]}"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = root / "state.json"
+            state.write_text(json.dumps({"commit": deployed, "image": image}), encoding="utf-8")
+            for target, diff in ((docs1, "README.md\0"), (docs2, "README.md\0docs/AUTO_UPDATE.md\0"),
+                                 (runtime, "README.md\0scripts/host_update.py\0")):
+                # Abort at the build boundary to prove the mixed diff took the normal path.
+                effects = ["sha256:live", "", diff, RuntimeError("build boundary")]
+                with (
+                    patch.object(host_update, "PROJECT", root),
+                    patch.object(host_update, "STATE", state),
+                    patch.object(host_update, "PENDING", root / "pending"),
+                    patch.object(host_update, "container_image", return_value="sha256:live"),
+                    patch.object(host_update, "healthy", return_value=True),
+                    patch.object(host_update, "remote_git", side_effect=[f"{target} refs/heads/main", str(root)]),
+                    patch.object(host_update, "run", side_effect=[target, *effects]) as run,
+                    patch.object(host_update, "check_space"),
+                    patch.object(host_update, "report_failure"),
+                    patch.object(host_update, "compose") as compose,
+                ):
+                    if target == runtime:
+                        with self.assertRaisesRegex(RuntimeError, "build boundary"):
+                            host_update.deploy()
+                        self.assertEqual(run.call_args.args[:2], ("docker", "build"))
+                    else:
+                        host_update.deploy()
+                        self.assertEqual(run.call_count, 4)
+                        self.assertEqual(json.loads(state.read_text())["observed_commit"], target)
+                    self.assertIn(deployed, run.call_args_list[3].args)
+                    self.assertEqual(json.loads(state.read_text())["commit"], deployed)
+                    compose.assert_not_called()
+
     def test_duplicate_reports_reuse_existing_closed_issue(self):
         with tempfile.TemporaryDirectory() as directory:
             pending = Path(directory) / "pending.txt"
@@ -141,7 +202,10 @@ class HostUpdateTests(unittest.TestCase):
                 raise AssertionError(args)
 
             def compose(*args, **kwargs):
-                if args[:1] == ("exec",):
+                if args[:1] == ("run",):
+                    self.assertEqual(args[1:5], ("--rm", "--no-deps", "-T", "backup"))
+                    self.assertEqual(args[-5:], ("--output-dir", "/app/backups", "--verify-restore", "--keep", "7"))
+                    self.assertIn("candidate-", kwargs["override"].read_text(encoding="utf-8"))
                     return ""
                 if args[:1] == ("up",):
                     self.assertEqual(args[-1], "bot")

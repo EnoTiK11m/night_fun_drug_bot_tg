@@ -7,6 +7,7 @@ from functools import wraps
 import threading
 import time
 import uuid
+from weakref import WeakSet
 
 from app.observability import logic_trace
 from app.observability.errors import error_details
@@ -107,6 +108,7 @@ class Diagnostics:
         self.metadata = {}
         self.error_type = None
         self.error_details = {}
+        self.cursors = WeakSet()
 
     def emit(self, event, level="verbose", **fields):
         logic_trace.trace_event(event, trace=self.trace, level=level,
@@ -176,11 +178,25 @@ class Diagnostics:
         return db
 
     def instrument_cursor(self, cursor, label):
+        self.cursors.add(cursor)
+        original_close = cursor.close
+
+        async def close():
+            if cursor in self.cursors:
+                await original_close()
+                self.cursors.discard(cursor)
+
+        cursor.close = close
         for method in ("fetchone", "fetchall", "fetchmany"):
             original = getattr(cursor, method)
             async def fetch(*args, _method=method, _original=original, **kwargs):
                 return await self.call(_method, lambda: _original(*args, **kwargs), label=label)
             setattr(cursor, method, fetch)
+
+    async def close_cursors(self):
+        # SQLite can defer releasing the file until its last statement is finalized.
+        for cursor in tuple(self.cursors):
+            await cursor.close()
 
     def sync_call(self, phase, function, *args, label=None):
         started = self.clock()

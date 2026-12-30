@@ -95,6 +95,10 @@ SUBSCRIPTION_MAX_POSTS_PER_USER_PASS = max(
     1, min(45, _get_int_env("SUBSCRIPTION_MAX_POSTS_PER_USER_PASS", 45))
 )
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+LOG_LEVEL = os.getenv('LOG_LEVEL', 'WARNING').strip().upper()
+if LOG_LEVEL not in {'INFO', 'WARNING', 'ERROR', 'CRITICAL'}:
+    _CONFIG_ERRORS.append('LOG_LEVEL must be INFO, WARNING, ERROR or CRITICAL')
+    LOG_LEVEL = 'WARNING'
 LOGIC_TRACE_ENABLED = _get_bool_env('LOGIC_TRACE_ENABLED', False)
 LOGIC_TRACE_LEVEL = os.getenv('LOGIC_TRACE_LEVEL', 'normal').strip().lower()
 if LOGIC_TRACE_LEVEL not in {'minimal', 'normal', 'verbose'}:

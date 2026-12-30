@@ -132,6 +132,7 @@ Boolean принимает `1/true/yes/y/on` или `0/false/no/n/off` без у
 
 | Переменная | Required | Default | Range / validation | Назначение |
 | --- | --- | --- | --- | --- |
+| `LOG_LEVEL` | нет | `WARNING` | INFO / WARNING / ERROR / CRITICAL, без учёта регистра; иначе ошибка | Минимальный уровень обычных файловых и консольных логов. INFO включает штатные сообщения; WARNING оставляет предупреждения и ошибки |
 | `LOGIC_TRACE_ENABLED` | нет | `false` | Boolean | Включить отдельный JSONL trace; runtime health работает и без него |
 | `LOGIC_TRACE_RETENTION_DAYS` | нет | `7` | Минимум 1 | Возраст rotated trace для очистки при старте writer, дни |
 | `LOGIC_TRACE_MAX_BYTES` | нет | `52428800` | Минимум 128 | Размер активного trace перед ротацией, байты |

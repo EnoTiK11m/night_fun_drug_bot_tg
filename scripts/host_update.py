@@ -87,7 +87,7 @@ def remote_git(operation: str, *args: str, root: Path | None = None) -> str:
     raise AssertionError("unreachable")
 
 
-def run(*args: str, cwd: Path | None = None, timeout: int = 300) -> str:
+def run(*args: str, cwd: Path | None = None, timeout: int = 300, raw: bool = False) -> str:
     result = subprocess.run(
         args, cwd=cwd, text=True, capture_output=True, timeout=timeout,
         check=False,
@@ -95,7 +95,7 @@ def run(*args: str, cwd: Path | None = None, timeout: int = 300) -> str:
     if result.returncode:
         # Command output may contain credentials or user data.
         raise RuntimeError(f"{args[0]} {args[1] if len(args) > 1 else ''} exited {result.returncode}")
-    return result.stdout.strip()
+    return result.stdout if raw else result.stdout.strip()
 
 
 def compose(*args: str, override: Path | None = None, timeout: int = 300) -> str:
@@ -134,11 +134,15 @@ def health_status() -> tuple[bool, str]:
     try:
         compose(
             "exec", "-T", "bot", "python", "-c",
-            "import sqlite3; from app.config import DB_PATH; c=sqlite3.connect('file:'+DB_PATH+'?mode=ro',uri=True); assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'; c.execute('SELECT COUNT(*) FROM subscriptions').fetchone(); c.close()",
+            "import sqlite3; from pathlib import Path; from app.config import DB_PATH; "
+            "assert Path('/tmp/night-bot-ready').is_file(); "
+            "c=sqlite3.connect(Path(DB_PATH).as_uri()+'?mode=ro',uri=True); "
+            "assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'; "
+            "c.execute('SELECT COUNT(*) FROM subscriptions').fetchone(); c.close()",
             timeout=60,
         )
     except Exception as exc:
-        return False, f"bot: database check failed ({type(exc).__name__})"
+        return False, f"bot: polling readiness or database check failed ({type(exc).__name__})"
     return True, "ok"
 
 
@@ -187,16 +191,63 @@ def submit_pending_report() -> None:
 
 
 def check_space() -> None:
+    minimum_mib = int(os.environ.get("NIGHT_BOT_MIN_FREE_MIB", "0"))
+    if minimum_mib < 0:
+        raise ValueError("NIGHT_BOT_MIN_FREE_MIB must be non-negative")
+    if minimum_mib == 0:
+        return
     docker_root = Path(run("docker", "info", "--format", "{{.DockerRootDir}}"))
     if not docker_root.is_absolute():
         raise RuntimeError("Docker data directory unavailable")
-    for directory in (PROJECT, docker_root):
-        if shutil.disk_usage(directory).free < 2 * 1024 ** 3:
-            raise RuntimeError("less than 2 GiB free before build")
+    for label, directory in (("project", PROJECT), ("docker", docker_root),
+                             ("temporary", Path(tempfile.gettempdir()))):
+        free_mib = shutil.disk_usage(directory).free // (1024 ** 2)
+        if free_mib < minimum_mib:
+            raise RuntimeError(f"{label} filesystem: {free_mib} MiB free, need {minimum_mib} MiB")
 
 
-def retire_image(tag: str, protected: set[str]) -> None:
-    if not re.fullmatch(r"night-fun-drug-bot:candidate-[0-9a-f]{12}", tag):
+def save_state(path: Path, state: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as out:
+        temporary = Path(out.name)
+        json.dump(state, out)
+    try:
+        temporary.chmod(0o644)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def tracked_runtime(previous: dict, running_image: str) -> bool:
+    deployed = previous.get("commit", "")
+    image = previous.get("image", "")
+    if not re.fullmatch(r"[a-f0-9]{40}", deployed) or image != f"night-fun-drug-bot:candidate-{deployed[:12]}":
+        return False
+    try:
+        return run("docker", "image", "inspect", "--format", "{{.Id}}", image) == running_image
+    except (RuntimeError, subprocess.TimeoutExpired):
+        return False
+
+
+def documentation_only(source: Path, previous: dict, running_image: str, target: str) -> bool:
+    if not tracked_runtime(previous, running_image):
+        return False
+    deployed = previous["commit"]
+    try:
+        run("git", "fetch", "--no-tags", "--depth=1", "origin", deployed, cwd=source, timeout=30)
+        changed = run("git", "diff", "--no-renames", "--name-only", "-z", deployed, target, "--", cwd=source, raw=True)
+    except (RuntimeError, subprocess.TimeoutExpired):
+        return False
+    return all(
+        path in {"README.md", "README.en.md", "CHANGELOG.md", "LICENSE"}
+        or re.fullmatch(r"docs/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.md", path)
+        or re.fullmatch(r"assets/branding/[A-Za-z0-9_-]+\.svg", path)
+        for path in changed.split("\0") if path
+    )
+
+
+def retire_image(tag: str, protected: set[str], *, protected_tags: set[str] = frozenset()) -> None:
+    if tag in protected_tags or not re.fullmatch(r"night-fun-drug-bot:candidate-[0-9a-f]{12}", tag):
         return
     try:
         identity = run("docker", "image", "inspect", "--format", "{{.Id}}", tag)
@@ -215,8 +266,6 @@ def monitor_candidate() -> None:
         state = run("docker", "inspect", "-f", "{{.State.Running}} {{.RestartCount}}", container, timeout=10)
         if state != "true 0":
             raise RuntimeError("candidate stopped or restarted during probation")
-    compose("exec", "-T", "bot", "python", "-c",
-            "from pathlib import Path; assert Path('/tmp/night-bot-ready').exists()", timeout=10)
     ok, reason = health_status()
     if not ok:
         raise RuntimeError(reason)
@@ -230,10 +279,28 @@ def locked_deploy() -> None:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        deploy(started=time.monotonic())
+        status = PROJECT / "logs" / "update-status.json"
+        request = status.with_name("update-request")
+        requested = request.is_file()
+        if requested:
+            save_state(status, {"status": "running"})
+            request.unlink(missing_ok=True)
+        try:
+            deploy(started=time.monotonic(), request_status=status if requested else None)
+        except Exception:
+            if requested:
+                try:
+                    if json.loads(status.read_text(encoding="utf-8"))["status"] == "running":
+                        save_state(status, {"status": "failed"})
+                except (OSError, ValueError, KeyError):
+                    print("Could not save update status", file=sys.stderr)
+            raise
+        else:
+            if requested:
+                save_state(status, {"status": "success"})
 
 
-def deploy(*, started: float | None = None) -> None:
+def deploy(*, started: float | None = None, request_status: Path | None = None) -> None:
     if PENDING.exists():
         submit_pending_report()
     old_bot = container_image("bot")
@@ -247,6 +314,7 @@ def deploy(*, started: float | None = None) -> None:
     commit = "unknown"
     stage = "clone"
     attempted_switch = False
+    built_image = None
     rollback_status = "old containers remained running"
     with tempfile.TemporaryDirectory(prefix="night-bot-update-") as temp:
         root = Path(temp)
@@ -257,31 +325,45 @@ def deploy(*, started: float | None = None) -> None:
                 stage = "ls-remote"
                 remote = remote_git("ls-remote", "--exit-code", SOURCE_URL, "refs/heads/main")
                 if blocked.is_file() and remote.split() == [blocked.read_text().strip(), "refs/heads/main"] and healthy():
+                    if request_status is not None:
+                        raise RuntimeError("candidate previously rolled back")
                     return
-                if remote.split() == [old_commit, "refs/heads/main"] and healthy():
+                observed = previous.get("observed_commit", old_commit)
+                if (remote.split() == [observed, "refs/heads/main"] and healthy()
+                        and (observed == old_commit or tracked_runtime(previous, old_bot))):
                     return
             stage = "clone"
             source = Path(remote_git("clone", "--depth", "1", "--branch", "main", SOURCE_URL, root=root))
             commit = run("git", "rev-parse", "HEAD", cwd=source)
             if commit == old_commit and healthy():
                 return
+            if documentation_only(source, previous, old_bot, commit) and healthy():
+                save_state(STATE, {**previous, "observed_commit": commit})
+                return
             image = f"night-fun-drug-bot:candidate-{commit[:12]}"
             if blocked.is_file() and blocked.read_text().strip() == commit and healthy():
+                if request_status is not None:
+                    raise RuntimeError("candidate previously rolled back")
                 print("Skipping previously rolled back candidate")
                 return
             stage = "disk"
-            # check_space()
+            check_space()
             stage = "build"
-            run("docker", "build", "-t", image, str(source), timeout=900)
+            run("docker", "build", "--build-arg", f"NIGHT_BOT_IMAGE_SHA={commit}",
+                "-t", image, str(source), timeout=900)
+            built_image = image
             stage = "preflight"
             run("docker", "run", "--rm", "--entrypoint", "python", image,
                 "-m", "compileall", "-q", "app", "bot.py", "scripts", timeout=120)
             run("docker", "run", "--rm", "--entrypoint", "python", image,
                 "scripts/check_imports.py", timeout=120)
             stage = "database_backup"
-            compose("exec", "-T", "backup", "python", "scripts/backup_sqlite.py",
-                    "--output-dir", "/app/backups", "--verify-restore", "--keep", "7", timeout=180)
             image_override(candidate_override, image)
+            # Use the script from the candidate image. The long-lived backup
+            # container can still have an older CLI and keeps its daily schedule.
+            compose("run", "--rm", "--no-deps", "-T", "backup", "python", "scripts/backup_sqlite.py",
+                    "--output-dir", "/app/backups", "--verify-restore", "--keep", "7",
+                    override=candidate_override, timeout=180)
             # The installed systemd unit has a 1200 s timeout. Reserve time for rollback.
             if started is not None and time.monotonic() - started > 480:
                 raise RuntimeError("insufficient time left for safe switch and rollback")
@@ -303,13 +385,8 @@ def deploy(*, started: float | None = None) -> None:
                 replacement = target_script.with_suffix(".py.new")
                 shutil.copy2(source_script, replacement)
                 os.replace(replacement, target_script)
-            STATE.parent.mkdir(parents=True, exist_ok=True)
-            snapshot = {"commit": commit, "image": image, "previous": previous.get("image", "")}
-            with tempfile.NamedTemporaryFile(dir=STATE.parent, mode="w", delete=False) as out:
-                json.dump(snapshot, out)
-                temporary = Path(out.name)
-            temporary.chmod(0o644)
-            os.replace(temporary, STATE)
+            save_state(STATE, {"commit": commit, "observed_commit": commit,
+                               "image": image, "previous": previous.get("image", "")})
             attempted_switch = False
             try:
                 blocked.unlink(missing_ok=True)
@@ -338,6 +415,15 @@ def deploy(*, started: float | None = None) -> None:
                 if stage_at_failure in ("health", "probation") and rollback_status == "previous images restarted":
                     blocked.write_text(commit, encoding="ascii")
                 stage = stage_at_failure
+            if built_image and (not attempted_switch or rollback_status == "previous images restarted"):
+                retire_image(built_image, {old_bot, old_backup}, protected_tags={
+                    previous.get("image", ""), previous.get("previous", ""),
+                })
+            if request_status is not None:
+                try:
+                    save_state(request_status, {"status": "rollback" if rollback_status == "previous images restarted" else "failed"})
+                except OSError:
+                    print("Could not save update status", file=sys.stderr)
             report_failure(commit, stage, rollback_status, failure_reason)
             raise
 

@@ -21,6 +21,34 @@ def admin_update(user_id=1, chat_type="private"):
     )
 
 
+class DockerUpdateStatusTests(unittest.IsolatedAsyncioTestCase):
+    async def test_probation_reports_candidate_sha(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "deployed_commit.json"
+            path.write_text('{"commit":"' + OLD_COMMIT + '"}', encoding="ascii")
+            with patch.object(project_update, "DEPLOYED_COMMIT_PATH", path), \
+                    patch.dict(project_update.os.environ, {"NIGHT_BOT_IMAGE_SHA": NEW_COMMIT}):
+                self.assertEqual((await project_update.get_version_info()).commit, NEW_COMMIT)
+
+    async def test_request_is_not_rewritten_and_status_reports_rollback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "deployed_commit.json"
+            request = path.with_name("update-request")
+            status = path.with_name("update-status.json")
+            update = admin_update()
+            with patch.object(bot, "DEPLOYED_COMMIT_PATH", path), \
+                    patch.object(bot, "ADMIN_USER_IDS", {1}), patch.object(bot, "docker_runtime", return_value=True):
+                await bot.update_command(update, None)
+                submitted_at = request.stat().st_mtime_ns
+                await bot.update_command(update, None)
+                self.assertEqual(request.stat().st_mtime_ns, submitted_at)
+                self.assertIn("уже принят", update.message.reply_text.await_args.args[0])
+                request.unlink()
+                status.write_text('{"status":"rollback"}', encoding="ascii")
+                await bot.update_status_command(update, None)
+                self.assertIn("образ восстановлен", update.message.reply_text.await_args.args[0])
+
+
 class FakeGit:
     def __init__(self, *, dirty="", fail_stage=None, dependencies=False):
         self.dirty = dirty
